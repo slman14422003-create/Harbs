@@ -72,7 +72,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
         /** أقصى مدة انتظار لكل محاولة مزامنة من Firestore قبل اعتبارها فاشلة - راجع [syncCatalogFromServer]. */
-        private const val CATALOG_SYNC_TIMEOUT_MS = 45_000L
+        private const val CATALOG_SYNC_TIMEOUT_MS = 40_000L
 
         /**
          * عدد محاولات المزامنة التلقائية الداخلية قبل إظهار رسالة الخطأ
@@ -83,7 +83,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
          * المحاولة داخلياً (بمهلة قصيرة متزايدة بين كل محاولة) قبل أن يعرض
          * أي خطأ للمستخدم.
          */
-        private const val MAX_CATALOG_SYNC_ATTEMPTS = 4
+        private const val MAX_CATALOG_SYNC_ATTEMPTS = 3
 
         /** المهلة بين محاولات المزامنة الداخلية المتتالية - راجع [syncCatalogFromServer]. */
         private const val CATALOG_SYNC_RETRY_DELAY_MS = 1_500L
@@ -418,6 +418,18 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 val languageChanged = lastLanguage != null && lastLanguage != input.language
                 lastLanguage = input.language
                 if (languageChanged) _uiState.value = _uiState.value.copy(isLoading = true)
+                // اللغة غير العربية: اعرض البيانات الأصلية فوراً (بدون انتظار ترجمة كل
+                // الحقول عبر الشبكة) ثم استبدلها بالمترجمة عند اكتمالها. سابقاً كانت
+                // الشاشة (والسبلاش) تنتظر ترجمة كل الأعشاب قبل ظهور أي شيء.
+                if (input.language != AppLanguage.ARABIC && input.herbs.isNotEmpty()) {
+                    HerbCategoryLookup.categoryNames = input.categories.associate { it.id to it.name }
+                    _uiState.value = _uiState.value.copy(
+                        categories = input.categories,
+                        herbs = input.herbs,
+                        blends = input.blends,
+                        isLoading = false
+                    )
+                }
                 val translated = withContext(Dispatchers.Default) {
                     Triple(
                         translateCategories(input.categories, input.language),
@@ -467,7 +479,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         // فوراً بدلاً منه) بصرف النظر عن مدة مرور آخر مزامنة، فتصل أي إضافة/
         // تعديل جديد بمجرد فتح التطبيق لا بعد يوم كامل.
         viewModelScope.launch {
-            val cached = runCatching { container.preferencesRepository.loadCachedCatalog() }.getOrNull()
+            // كاش بلا أعشاب (حُفظ سابقاً بعد جلب فارغ) يُعامَل كأنه غير موجود، وإلا يبقى
+            // التطبيق يعرض قائمة فارغة ولا يجلب من الخادم إلا بضغط زر التحديث يدوياً.
+            val cached = runCatching { container.preferencesRepository.loadCachedCatalog() }
+                .getOrNull()?.takeIf { it.herbs.isNotEmpty() }
             if (cached != null) {
                 _rawCategories.value = cached.categories
                 _rawHerbs.value = cached.herbs
@@ -561,9 +576,13 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
         var herbs: List<Herb>? = null
         var blends: List<Blend>? = null
         var lastError: Throwable? = null
+        var blendsError: Throwable? = null
+        val hadLocalHerbs = _rawHerbs.value.isNotEmpty()
 
         for (attempt in 1..MAX_CATALOG_SYNC_ATTEMPTS) {
-            val useServer = fromServer && attempt < MAX_CATALOG_SYNC_ATTEMPTS
+            // كل المحاولات تستخدم نفس المصدر المطلوب. سابقاً كانت المحاولة الأخيرة
+            // تتحول إلى Source.DEFAULT فتُرجع كاشاً فارغاً "كنجاح" بلا بيانات.
+            val useServer = fromServer
             coroutineScope {
                 val jobs = mutableListOf<Deferred<Unit>>()
                 if (categories == null) jobs += async {
@@ -574,20 +593,31 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
                 }
                 if (herbs == null) jobs += async {
                     fetchPart { container.herbRepository.fetchHerbs(useServer) }
-                        .onSuccess { herbs = it; advanceProgress(SYNC_WEIGHT_HERBS) }
+                        .onSuccess { list ->
+                            // قائمة فارغة من الكاش بلا أي بيانات محلية ليست نجاحاً حقيقياً.
+                            if (list.isEmpty() && !useServer && !hadLocalHerbs) {
+                                lastError = IllegalStateException("empty catalog from cache")
+                            } else {
+                                herbs = list
+                                advanceProgress(SYNC_WEIGHT_HERBS)
+                            }
+                        }
                         .onFailure { lastError = it }
                     Unit
                 }
                 if (blends == null) jobs += async {
                     fetchPart { container.herbRepository.fetchBlends(useServer) }
                         .onSuccess { blends = it; advanceProgress(SYNC_WEIGHT_BLENDS) }
+                        .onFailure { blendsError = it }
                     Unit
                 }
                 jobs.awaitAll()
             }
             if (categories != null && herbs != null && blends != null) break
+            // الخلطات اختيارية: فشلها الدائم (صلاحيات) لا يستحق انتظار محاولات إضافية.
+            val blendsPermanent = blendsError?.let { !HerbRepository.isTransientError(it) } == true
+            if (categories != null && herbs != null && (blendsPermanent || attempt >= 2)) break
             val blockingFailure = lastError
-            if (categories != null && herbs != null && attempt >= 2) break
             if (blockingFailure != null && !HerbRepository.isTransientError(blockingFailure)) break
             if (attempt < MAX_CATALOG_SYNC_ATTEMPTS) delay(CATALOG_SYNC_RETRY_DELAY_MS * attempt)
         }
@@ -599,8 +629,10 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
             _rawCategories.value = finalCategories
             _rawHerbs.value = finalHerbs
             _rawBlends.value = finalBlends
-            runCatching {
-                container.preferencesRepository.saveCatalogCache(finalHerbs, finalCategories, finalBlends)
+            if (finalHerbs.isNotEmpty()) {
+                runCatching {
+                    container.preferencesRepository.saveCatalogCache(finalHerbs, finalCategories, finalBlends)
+                }
             }
             _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
             _uiState.value = _uiState.value.copy(isLoading = false, error = null)

@@ -73,6 +73,9 @@ private const val SPLASH_MIN_STAGE2_MS = 900L
  */
 private const val SPLASH_MAX_EXTRA_WAIT_MS = 3500L
 private const val SPLASH_AUTO_RETRY_MS = 6000L
+// سقف صلب لانتظار أول تشغيل: بعده ننتقل للرئيسية (المزامنة تكمل بالخلفية وتظهر
+// البيانات تلقائياً) بدل التعليق للأبد عند 100% أو "جارٍ الاتصال".
+private const val SPLASH_FIRST_RUN_MAX_WAIT_MS = 30_000L
 private const val SPLASH_COMPLETE_HOLD_MS = 500L
 
 /**
@@ -215,10 +218,12 @@ fun SplashScreen(
             waitingForData = true
         }
         val deadline = System.currentTimeMillis() + SPLASH_MAX_EXTRA_WAIT_MS
+        val firstRunDeadline = System.currentTimeMillis() + SPLASH_FIRST_RUN_MAX_WAIT_MS
         var failedSince = 0L
         while (!dataReadyState.value) {
             val progress = progressState.value
             if (!progress.firstRun && System.currentTimeMillis() >= deadline) break
+            if (progress.firstRun && System.currentTimeMillis() >= firstRunDeadline) break
             if (progress.failed) {
                 if (failedSince == 0L) failedSince = System.currentTimeMillis()
                 if (System.currentTimeMillis() - failedSince >= SPLASH_AUTO_RETRY_MS) {

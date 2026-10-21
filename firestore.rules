@@ -67,6 +67,71 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // الخلطات: كانت بلا قاعدة فتُرفض القراءة دائماً (PERMISSION_DENIED) وتفشل المزامنة.
+    match /blends/{blendId} {
+      allow get, list: if true;
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // وضع الصيانة: قراءة للجميع، كتابة للأدمن.
+    match /app_config/maintenance {
+      allow get: if true;
+      allow list: if false;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // محتوى "سيمو" المدرَّب يدوياً: قراءة للجميع، نشر للأدمن.
+    match /semo_trained/{docId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // تعلّم سيمو الذاتي: قراءة للجميع. إنشاء/تعديل من أي جهاز مسجّل (مجهول مقبول)،
+    // والتعديل مقصور على عدّادات التصويت وupdated_at فقط.
+    match /semo_learned/{docId} {
+      allow get, list: if true;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['pattern', 'response', 'upvotes', 'downvotes', 'created_at', 'updated_at'])
+        && isString(request.resource.data.pattern, 500)
+        && isString(request.resource.data.response, 5000);
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'downvotes', 'updated_at']);
+      allow delete: if isAdmin();
+    }
+
+    // معرّفات الحظر: الأدمن يديرها، والجهاز يقرأ مستنده الخاص فقط.
+    match /blocked_users/{uid} {
+      allow get: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ملاحظات المستخدمين: إرسال من جهاز مسجّل غير محظور، قراءة/حذف للأدمن.
+    match /feedback/{feedbackId} {
+      allow create: if request.auth != null
+        && request.resource.data.sender_uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/blocked_users/$(request.auth.uid))
+        && isString(request.resource.data.message, 5000);
+      allow get, list, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // إحصائية الأجهزة: كل جهاز يكتب/يقرأ مستنده فقط، والأدمن يقرأ الكل (العدّ).
+    match /devices/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow list: if isAdmin();
+      allow delete: if false;
+    }
+
+    // سجل الأعطال: الإرسال مسموح (قد يحدث قبل أي تسجيل)، القراءة/الحذف للأدمن.
+    match /crash_logs/{logId} {
+      allow create: if isString(request.resource.data.message, 600);
+      allow get, list, delete: if isAdmin();
+      allow update: if false;
+    }
+
     // All other collections/documents are denied by default.
     match /{document=**} {
       allow read, write: if false;
