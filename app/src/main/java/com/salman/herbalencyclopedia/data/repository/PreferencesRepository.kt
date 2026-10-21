@@ -15,6 +15,12 @@ import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import com.salman.herbalencyclopedia.ui.theme.PerformanceMode
@@ -24,7 +30,6 @@ import com.salman.herbalencyclopedia.ui.util.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
 
 private val Context.dataStore by preferencesDataStore(name = "herbal_prefs")
 
@@ -97,7 +102,10 @@ class PreferencesRepository(private val context: Context) {
         val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
     }
 
-    val favoriteIds: Flow<Set<String>> = context.dataStore.data.map {
+    private fun <T> prefFlow(transform: (Preferences) -> T): Flow<T> =
+        context.dataStore.data.map(transform).distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    val favoriteIds: Flow<Set<String>> = prefFlow {
         it[Keys.FAVORITES] ?: emptySet()
     }
 
@@ -105,16 +113,16 @@ class PreferencesRepository(private val context: Context) {
      *  الشروط والأحكام)؟ تُقرأ مرة واحدة فقط عند أول تشغيل بعد التثبيت -
      *  محفوظة محلياً على الجهاز (DataStore)، وليست جزءاً من حساب أو
      *  Firestore، فتُمسَح فقط إذا حذف المستخدم بيانات التطبيق أو أزاله. */
-    val termsAccepted: Flow<Boolean> = context.dataStore.data.map {
+    val termsAccepted: Flow<Boolean> = prefFlow {
         it[Keys.TERMS_ACCEPTED] ?: false
     }
 
     /** هل شاهد المستخدم شاشة ترحيب/شروط استخدام سيمو من قبل؟ انظر [Keys.SEMO_INTRO_SEEN]. */
-    val semoIntroSeen: Flow<Boolean> = context.dataStore.data.map {
+    val semoIntroSeen: Flow<Boolean> = prefFlow {
         it[Keys.SEMO_INTRO_SEEN] ?: false
     }
 
-    val darkMode: Flow<Boolean?> = context.dataStore.data.map {
+    val darkMode: Flow<Boolean?> = prefFlow {
         it[Keys.DARK_MODE]
     }
 
@@ -124,13 +132,13 @@ class PreferencesRepository(private val context: Context) {
     // الشرط في HerbalEncyclopediaTheme يعطي أولوية لـ dynamicColor. الآن
     // يعتمد التطبيق افتراضياً على هويته البصرية الخاصة (اللوحة المختارة)
     // ويبقى بإمكان المستخدم تفعيل الألوان الديناميكية يدوياً إن أراد.
-    val dynamicColor: Flow<Boolean> = context.dataStore.data.map {
+    val dynamicColor: Flow<Boolean> = prefFlow {
         it[Keys.USE_DYNAMIC_COLOR] ?: false
     }
 
-    val fontScale: Flow<Int> = context.dataStore.data.map { it[Keys.FONT_SCALE] ?: 0 }
+    val fontScale: Flow<Int> = prefFlow { it[Keys.FONT_SCALE] ?: 0 }
 
-    val themePalette: Flow<ThemePalette> = context.dataStore.data.map {
+    val themePalette: Flow<ThemePalette> = prefFlow {
         ThemePalette.fromId(it[Keys.THEME_PALETTE])
     }
 
@@ -139,42 +147,41 @@ class PreferencesRepository(private val context: Context) {
      *  الجهاز (انظر [recommendedPerformanceMode]) بدل افتراض "أداء عالٍ" للجميع. */
     private val recommendedMode: PerformanceMode by lazy { recommendedPerformanceMode(context) }
 
-    val performanceMode: Flow<PerformanceMode> = context.dataStore.data.map {
+    val performanceMode: Flow<PerformanceMode> = prefFlow {
         PerformanceMode.fromId(it[Keys.PERFORMANCE_MODE], fallback = recommendedMode)
     }
 
     /** لغة واجهة التطبيق الحالية — راجع [AppLanguage] و[setAppLanguage]. */
-    val appLanguage: Flow<AppLanguage> = context.dataStore.data.map {
+    val appLanguage: Flow<AppLanguage> = prefFlow {
         AppLanguage.fromCode(it[Keys.APP_LANGUAGE])
     }
 
     suspend fun setAppLanguage(language: AppLanguage) {
+        withContext(Dispatchers.IO) {
+            context.getSharedPreferences(LANGUAGE_MIRROR_FILE, Context.MODE_PRIVATE)
+                .edit().putString(LANGUAGE_MIRROR_KEY, language.code).apply()
+        }
         context.dataStore.edit { prefs -> prefs[Keys.APP_LANGUAGE] = language.code }
     }
 
-    companion object {
-        /**
-         * *** لم تعد تُستخدَم في AppViewModel.init بعد الآن ***
-         * كانت تُستخدَم لتأجيل المزامنة الشبكية التلقائية إلى أن يمرّ أكثر
-         * من هذه المدة (٢٤ ساعة) منذ آخر نجاح، لتوفير حصة قراءات Firestore.
-         * بطلب صريح، المزامنة التلقائية الآن تحدث في كل فتح للتطبيق بصرف
-         * النظر عن هذه القيمة - راجع التعليق أعلى كتلة "مصدر البيانات" في
-         * AppViewModel.init. تُركت هنا (بلا استخدام حالياً) تحوّطاً لإعادة
-         * تفعيل هذا التقييد مستقبلاً إن استُهلكت الحصة المجانية فعلياً.
-         */
-        const val CATALOG_MAX_AGE_MS: Long = 24L * 60 * 60 * 1000
-
-        /**
-         * قراءة متزامنة صريحة (وليست عبر Flow) للغة المحفوظة — تُستدعى فقط من
-         * [android.app.Activity.attachBaseContext] (انظر MainActivity)، وهي
-         * نقطة تُستدعى قبل أي تركيبة Compose أو viewModelScope، فيجب أن
-         * يُغلَّف الـ Context باللغة الصحيحة قبل إنشاء أي مورد أو شاشة. تكلفة
-         * هذه القراءة بسيطة (قيمة واحدة من ملف DataStore محلي صغير) وتحدث مرة
-         * واحدة فقط عند كل إنشاء للنشاط.
-         */
-        fun getSavedLanguageCodeBlocking(context: Context): String = runBlocking {
-            context.dataStore.data.first()[Keys.APP_LANGUAGE] ?: AppLanguage.ARABIC.code
+    suspend fun syncLanguageMirror() {
+        val code = withContext(Dispatchers.IO) {
+            context.dataStore.data.first()[Keys.APP_LANGUAGE]
+        } ?: return
+        withContext(Dispatchers.IO) {
+            context.getSharedPreferences(LANGUAGE_MIRROR_FILE, Context.MODE_PRIVATE)
+                .edit().putString(LANGUAGE_MIRROR_KEY, code).apply()
         }
+    }
+
+    companion object {
+        private const val LANGUAGE_MIRROR_FILE = "language_mirror"
+        private const val LANGUAGE_MIRROR_KEY = "app_language"
+        private const val CATALOG_FILE_NAME = "catalog_cache.json"
+
+        fun getSavedLanguageCode(context: Context): String =
+            context.getSharedPreferences(LANGUAGE_MIRROR_FILE, Context.MODE_PRIVATE)
+                .getString(LANGUAGE_MIRROR_KEY, null) ?: AppLanguage.ARABIC.code
     }
 
     suspend fun toggleFavorite(herbId: String) {
@@ -216,13 +223,13 @@ class PreferencesRepository(private val context: Context) {
 
     // ── إعدادات مساعد المقارنة الذكي (HerbAssistant) ────────────────────
 
-    val aiSimilarityThreshold: Flow<Float> = context.dataStore.data.map {
+    val aiSimilarityThreshold: Flow<Float> = prefFlow {
         it[Keys.AI_SIMILARITY_THRESHOLD] ?: AiConfig.defaultSimilarityThreshold.toFloat()
     }
-    val aiSearchThreshold: Flow<Float> = context.dataStore.data.map {
+    val aiSearchThreshold: Flow<Float> = prefFlow {
         it[Keys.AI_SEARCH_THRESHOLD] ?: AiConfig.defaultSearchThreshold.toFloat()
     }
-    val aiExtraStopWords: Flow<Set<String>> = context.dataStore.data.map {
+    val aiExtraStopWords: Flow<Set<String>> = prefFlow {
         it[Keys.AI_EXTRA_STOPWORDS] ?: emptySet()
     }
 
@@ -250,21 +257,21 @@ class PreferencesRepository(private val context: Context) {
 
     // ── تدريب سيمو المخصّص: مرادفات وحالات (سؤال ← رد) يعلّمها المطوّر ───
 
-    val aiSynonyms: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+    val aiSynonyms: Flow<Map<String, String>> = prefFlow { prefs ->
         (prefs[Keys.AI_SYNONYMS] ?: emptySet()).mapNotNull { entry ->
             val parts = entry.split(AI_ENTRY_SEP, limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) parts[0] to parts[1] else null
         }.toMap()
     }
 
-    val aiTrainedExamples: Flow<List<TrainedExample>> = context.dataStore.data.map { prefs ->
+    val aiTrainedExamples: Flow<List<TrainedExample>> = prefFlow { prefs ->
         (prefs[Keys.AI_TRAINED_EXAMPLES] ?: emptySet()).mapNotNull { entry ->
             val parts = entry.split(AI_ENTRY_SEP, limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) TrainedExample(parts[0], parts[1]) else null
         }
     }
 
-    val aiTrainedThreshold: Flow<Float> = context.dataStore.data.map {
+    val aiTrainedThreshold: Flow<Float> = prefFlow {
         it[Keys.AI_TRAINED_THRESHOLD] ?: AiConfig.defaultTrainedThreshold.toFloat()
     }
 
@@ -286,14 +293,14 @@ class PreferencesRepository(private val context: Context) {
 
     // ── التعلّم الذاتي: حالات يتعلّمها سيمو من تقييمات المستخدمين 👍/👎 ──
 
-    val aiAutoLearnedExamples: Flow<List<TrainedExample>> = context.dataStore.data.map { prefs ->
+    val aiAutoLearnedExamples: Flow<List<TrainedExample>> = prefFlow { prefs ->
         (prefs[Keys.AI_AUTO_LEARNED_EXAMPLES] ?: emptySet()).mapNotNull { entry ->
             val parts = entry.split(AI_ENTRY_SEP, limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) TrainedExample(parts[0], parts[1]) else null
         }
     }
 
-    val aiAutoLearnEnabled: Flow<Boolean> = context.dataStore.data.map {
+    val aiAutoLearnEnabled: Flow<Boolean> = prefFlow {
         it[Keys.AI_AUTO_LEARN_ENABLED] ?: AiConfig.defaultAutoLearnEnabled
     }
 
@@ -317,18 +324,18 @@ class PreferencesRepository(private val context: Context) {
     // شاشة أدوات المطور أصلاً فلم يكن ممكناً ضبط أي قيمة فيها من قبل —
     // تحصل الآن على القيم المخبوزة تلقائياً فيعمل "سيمو المتصل" دون أي
     // خطوة إضافية بعد التثبيت.
-    val aiOnlineEnabled: Flow<Boolean> = context.dataStore.data.map {
+    val aiOnlineEnabled: Flow<Boolean> = prefFlow {
         it[Keys.AI_ONLINE_ENABLED]
             ?: (AiConfig.defaultOnlineEnabled || BuildConfig.BAKED_ONLINE_API_KEY.isNotBlank())
     }
-    val aiOnlineApiKey: Flow<String> = context.dataStore.data.map {
+    val aiOnlineApiKey: Flow<String> = prefFlow {
         it[Keys.AI_ONLINE_API_KEY] ?: BuildConfig.BAKED_ONLINE_API_KEY
     }
-    val aiOnlineBaseUrl: Flow<String> = context.dataStore.data.map {
+    val aiOnlineBaseUrl: Flow<String> = prefFlow {
         it[Keys.AI_ONLINE_BASE_URL]
             ?: BuildConfig.BAKED_ONLINE_BASE_URL.ifBlank { AiConfig.defaultOnlineBaseUrl }
     }
-    val aiOnlineModel: Flow<String> = context.dataStore.data.map {
+    val aiOnlineModel: Flow<String> = prefFlow {
         it[Keys.AI_ONLINE_MODEL]
             ?: BuildConfig.BAKED_ONLINE_MODEL.ifBlank { AiConfig.defaultOnlineModel }
     }
@@ -354,40 +361,64 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    // ── كاش الموسوعة المحلي (أعشاب/تصنيفات/خلطات) ───────────────────────
-    // هذا مستقل عن كاش Firestore الداخلي في HerbRepository (الذي يخزّن
-    // مستندات خام لتفعيل العمل بلا إنترنت وإعادة الاستخدام بين المستمعين).
-    // الهدف هنا مختلف: تفادي أي *اتصال* بـ Firestore عند بدء التطبيق طالما
-    // آخر مزامنة كانت أحدث من [CATALOG_MAX_AGE_MS] - فحتى مع كاش Firestore
-    // الداخلي، كل تسجيل جديد لمستمع (addSnapshotListener) أو طلب get() كان
-    // يعني اتصالاً فعلياً يُحتسب على حصة القراءات المجانية اليومية. القوائم
-    // هنا تُخزَّن كنص JSON خام (عبر org.json، المستخدمة أصلاً في restoreBackup)
-    // بدل إضافة اعتمادية جديدة (Room/kotlinx.serialization) لتغيير صغير كهذا.
+    private val catalogFile: File by lazy { File(context.filesDir, CATALOG_FILE_NAME) }
 
-    /** يعيد آخر نسخة محفوظة محلياً، أو null إن لم تتم أي مزامنة بعد أو تلف الكاش. */
-    suspend fun loadCachedCatalog(): CatalogSnapshot? {
+    @Volatile
+    private var legacyCatalogCleared = false
+
+    suspend fun loadCachedCatalog(): CatalogSnapshot? = withContext(Dispatchers.IO) {
+        runCatching { readCatalogFile() }.getOrNull() ?: runCatching { readLegacyCatalog() }.getOrNull()
+    }
+
+    private fun readCatalogFile(): CatalogSnapshot? {
+        val file = catalogFile
+        if (!file.exists() || file.length() == 0L) return null
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        return CatalogSnapshot(
+            herbs = decodeHerbs(root.getJSONArray("herbs")),
+            categories = decodeCategories(root.getJSONArray("categories")),
+            blends = decodeBlends(root.getJSONArray("blends")),
+            lastSyncAt = root.optLong("last_sync_at", 0L)
+        )
+    }
+
+    private suspend fun readLegacyCatalog(): CatalogSnapshot? {
         val prefs = context.dataStore.data.first()
         val herbsJson = prefs[Keys.CATALOG_HERBS_JSON] ?: return null
         val categoriesJson = prefs[Keys.CATALOG_CATEGORIES_JSON] ?: return null
         val blendsJson = prefs[Keys.CATALOG_BLENDS_JSON] ?: return null
         val lastSyncAt = prefs[Keys.CATALOG_LAST_SYNC_AT] ?: return null
-        return runCatching {
-            CatalogSnapshot(
-                herbs = decodeHerbs(herbsJson),
-                categories = decodeCategories(categoriesJson),
-                blends = decodeBlends(blendsJson),
-                lastSyncAt = lastSyncAt
-            )
-        }.getOrNull() // كاش تالف (مثلاً بعد تغيير شكل البيانات مستقبلاً) يُعامَل كغياب كاش، لا كخطأ يوقف التطبيق.
+        return CatalogSnapshot(
+            herbs = decodeHerbs(JSONArray(herbsJson)),
+            categories = decodeCategories(JSONArray(categoriesJson)),
+            blends = decodeBlends(JSONArray(blendsJson)),
+            lastSyncAt = lastSyncAt
+        )
     }
 
-    /** يستبدل الكاش المحلي بالكامل بأحدث نسخة، ويسجّل وقت هذه المزامنة كـ"الآن". */
     suspend fun saveCatalogCache(herbs: List<Herb>, categories: List<Category>, blends: List<Blend>) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.CATALOG_HERBS_JSON] = encodeHerbs(herbs)
-            prefs[Keys.CATALOG_CATEGORIES_JSON] = encodeCategories(categories)
-            prefs[Keys.CATALOG_BLENDS_JSON] = encodeBlends(blends)
-            prefs[Keys.CATALOG_LAST_SYNC_AT] = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            val root = JSONObject()
+                .put("herbs", encodeHerbs(herbs))
+                .put("categories", encodeCategories(categories))
+                .put("blends", encodeBlends(blends))
+                .put("last_sync_at", System.currentTimeMillis())
+            val target = catalogFile
+            val temp = File(target.parentFile, "$CATALOG_FILE_NAME.tmp")
+            temp.writeText(root.toString(), Charsets.UTF_8)
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        }
+        if (!legacyCatalogCleared) {
+            legacyCatalogCleared = true
+            context.dataStore.edit { prefs ->
+                prefs.remove(Keys.CATALOG_HERBS_JSON)
+                prefs.remove(Keys.CATALOG_CATEGORIES_JSON)
+                prefs.remove(Keys.CATALOG_BLENDS_JSON)
+                prefs.remove(Keys.CATALOG_LAST_SYNC_AT)
+            }
         }
     }
 
@@ -400,7 +431,7 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = version }
     }
 
-    private fun encodeHerbs(herbs: List<Herb>): String {
+    private fun encodeHerbs(herbs: List<Herb>): JSONArray {
         val array = JSONArray()
         herbs.forEach { herb ->
             array.put(
@@ -416,11 +447,10 @@ class PreferencesRepository(private val context: Context) {
                     .put("image_url", herb.imageUrl)
             )
         }
-        return array.toString()
+        return array
     }
 
-    private fun decodeHerbs(json: String): List<Herb> {
-        val array = JSONArray(json)
+    private fun decodeHerbs(array: JSONArray): List<Herb> {
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             Herb(
@@ -437,7 +467,7 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    private fun encodeCategories(categories: List<Category>): String {
+    private fun encodeCategories(categories: List<Category>): JSONArray {
         val array = JSONArray()
         categories.forEach { category ->
             array.put(
@@ -447,11 +477,10 @@ class PreferencesRepository(private val context: Context) {
                     .put("icon", category.icon)
             )
         }
-        return array.toString()
+        return array
     }
 
-    private fun decodeCategories(json: String): List<Category> {
-        val array = JSONArray(json)
+    private fun decodeCategories(array: JSONArray): List<Category> {
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             Category(
@@ -462,7 +491,7 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    private fun encodeBlends(blends: List<Blend>): String {
+    private fun encodeBlends(blends: List<Blend>): JSONArray {
         val array = JSONArray()
         blends.forEach { blend ->
             array.put(
@@ -477,11 +506,10 @@ class PreferencesRepository(private val context: Context) {
                     .put("image_url", blend.imageUrl)
             )
         }
-        return array.toString()
+        return array
     }
 
-    private fun decodeBlends(json: String): List<Blend> {
-        val array = JSONArray(json)
+    private fun decodeBlends(array: JSONArray): List<Blend> {
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             val herbIdsArray = o.optJSONArray("herb_ids") ?: JSONArray()

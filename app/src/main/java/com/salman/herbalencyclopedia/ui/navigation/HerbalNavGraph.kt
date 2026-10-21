@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.*
 import androidx.navigation.compose.*
 import com.salman.herbalencyclopedia.data.ai.AiConfig
-import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.repository.PreferencesRepository
 import com.salman.herbalencyclopedia.ui.AppViewModel
 import com.salman.herbalencyclopedia.ui.components.GlassBackdropState
@@ -286,8 +285,12 @@ fun HerbalNavGraph(
                 }
             ) {
                 composable(Screen.Splash.route) {
+                    val syncProgress by appViewModel.syncProgress.collectAsState()
                     SplashScreen(
                         isDataReady = !uiState.isLoading,
+                        hasData = uiState.herbs.isNotEmpty(),
+                        syncProgress = syncProgress,
+                        onRetry = appViewModel::refresh,
                         onFinished = {
                             val destination = if (termsAccepted == true) Screen.Home.route else Screen.Welcome.route
                             navController.navigate(destination) {
@@ -315,7 +318,19 @@ fun HerbalNavGraph(
                 composable(Screen.AllHerbs.route) { AllHerbsScreen(uiState.herbs, favoriteIds, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, uiState.isLoading, appViewModel::refresh, isLoading = uiState.isLoading) }
                 composable(Screen.Favorites.route) { FavoritesScreen(uiState.herbs.filter { it.id in favoriteIds }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite) }
                 composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, updateState, downloadState, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { ctx -> appViewModel.checkForUpdate(ctx) }, { ctx, info -> appViewModel.downloadUpdate(ctx, info) }, { ctx -> appViewModel.installUpdate(ctx) }, { ctx -> appViewModel.cancelDownload(ctx) }) }
-                composable(Screen.Search.route) { SearchScreen(uiState.herbs, favoriteIds, { navController.popBackStack() }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite) }
+                composable(Screen.Search.route) {
+                    SearchScreen(
+                        herbs = uiState.herbs,
+                        blends = uiState.blends,
+                        categories = uiState.categories,
+                        favoriteIds = favoriteIds,
+                        onBack = { navController.popBackStack() },
+                        onHerbClick = { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) },
+                        onBlendClick = { b -> navController.navigate(Screen.BlendDetail.createRoute(b.id)) },
+                        onCategoryClick = { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id, c.name)) },
+                        onToggleFavorite = appViewModel::toggleFavorite
+                    )
+                }
                 composable(Screen.SemoAssistant.route) {
                     // أول فتح لسيمو فقط: تُعرض شاشة الترحيب/الشروط الخاصة به
                     // قبل أي محادثة فعلية (انظر SemoIntroScreen وتوثيق

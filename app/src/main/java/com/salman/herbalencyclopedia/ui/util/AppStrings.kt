@@ -108,7 +108,7 @@ fun tr(arabic: String): String {
     staticDictionary[arabic]?.let { return it }
 
     val context = LocalContext.current
-    val repository = remember(context) { TranslationRepository(context.applicationContext) }
+    val repository = remember(context) { TranslationRepository.shared(context) }
     val translated by produceState(initialValue = arabic, arabic, language) {
         value = repository.translate(arabic, targetLang = "en", sourceLang = "ar")
     }

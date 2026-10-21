@@ -31,6 +31,7 @@ import com.salman.herbalencyclopedia.data.update.UpdateDownloadStatus
 import com.salman.herbalencyclopedia.data.update.UpdateNotifier
 import com.salman.herbalencyclopedia.ui.util.AppLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -40,8 +41,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
@@ -70,7 +72,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
         /** أقصى مدة انتظار لكل محاولة مزامنة من Firestore قبل اعتبارها فاشلة - راجع [syncCatalogFromServer]. */
-        private const val CATALOG_SYNC_TIMEOUT_MS = 20_000L
+        private const val CATALOG_SYNC_TIMEOUT_MS = 45_000L
 
         /**
          * عدد محاولات المزامنة التلقائية الداخلية قبل إظهار رسالة الخطأ
@@ -85,6 +87,12 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
         /** المهلة بين محاولات المزامنة الداخلية المتتالية - راجع [syncCatalogFromServer]. */
         private const val CATALOG_SYNC_RETRY_DELAY_MS = 1_500L
+        private const val CATALOG_CACHE_SAVE_DELAY_MS = 1_500L
+        private const val SYNC_START_FRACTION = 0.03f
+        private const val SYNC_WEIGHT_CATEGORIES = 0.15f
+        private const val SYNC_WEIGHT_HERBS = 0.62f
+        private const val SYNC_WEIGHT_BLENDS = 0.15f
+        private const val SYNC_MAX_BEFORE_DONE = 0.97f
     }
 
     private val _uiState = MutableStateFlow(UiState())
@@ -100,6 +108,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     // المزامنة الحيّة (addSnapshotListener) صارت محصورة بجلسة الأدمن فقط -
     // راجع startAdminLiveSync/stopAdminLiveSync وتعليق init أدناه لسبب ذلك.
+    private val _syncProgress = MutableStateFlow(SyncProgress())
+    val syncProgress: StateFlow<SyncProgress> = _syncProgress.asStateFlow()
+
+    private var syncJob: Job? = null
     private var adminSyncJob: Job? = null
 
     // مستمع الخلطات الحيّ لجلسة الأدمن - مستقل عمداً عن adminSyncJob أعلاه
@@ -139,20 +151,25 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     val updateConfigState: StateFlow<AppUpdateConfig> = _updateConfig.asStateFlow()
 
 
+    private suspend fun readAppVersion(context: Context): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val pkgInfo = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val versionName = pkgInfo?.versionName ?: "0.0.0"
+        val versionCode = if (Build.VERSION.SDK_INT >= 28) {
+            (pkgInfo?.longVersionCode ?: 0L).toInt()
+        } else {
+            @Suppress("DEPRECATION") (pkgInfo?.versionCode ?: 0)
+        }
+        versionCode to versionName
+    }
+
     /** Reads the app's own installed version and checks the configured GitHub repo for a newer release. */
     fun checkForUpdate(context: Context) {
         if (_updateState.value == UpdateCheckState.Checking) return
         viewModelScope.launch {
             _updateState.value = UpdateCheckState.Checking
-            val pkgInfo = runCatching {
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }.getOrNull()
-            val versionName = pkgInfo?.versionName ?: "0.0.0"
-            val versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) {
-                (pkgInfo?.longVersionCode ?: 0L).toInt()
-            } else {
-                @Suppress("DEPRECATION") (pkgInfo?.versionCode ?: 0)
-            }
+            val (versionCode, versionName) = readAppVersion(context)
             val result = runCatching { container.updateRepository.checkForUpdate(versionCode, versionName) }
             _updateState.value = result.fold(
                 onSuccess = { info -> if (info != null) UpdateCheckState.Available(info) else UpdateCheckState.UpToDate },
@@ -183,15 +200,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     private fun checkForUpdateSilently() {
         viewModelScope.launch {
             val context = container.appContext
-            val pkgInfo = runCatching {
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }.getOrNull()
-            val versionName = pkgInfo?.versionName ?: "0.0.0"
-            val versionCode = if (android.os.Build.VERSION.SDK_INT >= 28) {
-                (pkgInfo?.longVersionCode ?: 0L).toInt()
-            } else {
-                @Suppress("DEPRECATION") (pkgInfo?.versionCode ?: 0)
-            }
+            val (versionCode, versionName) = readAppVersion(context)
             val info = runCatching { container.updateRepository.checkForUpdate(versionCode, versionName) }
                 .getOrNull() ?: return@launch
 
@@ -293,13 +302,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }.isSuccess
     }
 
-    /** Resets the update flow back to its initial state (e.g. after a dismissal). */
-    fun resetUpdateFlow(context: Context) {
-        cancelDownload(context)
-        _updateState.value = UpdateCheckState.Idle
-        UpdateDownloadStatus.reset()
-    }
-
     /** Loads the current admin-editable update settings, for [AdminUpdateScreen]. */
     fun loadUpdateConfig() {
         viewModelScope.launch {
@@ -336,15 +338,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         if (_adminUpdateTestState.value == UpdateCheckState.Checking) return
         viewModelScope.launch {
             _adminUpdateTestState.value = UpdateCheckState.Checking
-            val pkgInfo = runCatching {
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }.getOrNull()
-            val versionName = pkgInfo?.versionName ?: "0.0.0"
-            val versionCode = if (Build.VERSION.SDK_INT >= 28) {
-                (pkgInfo?.longVersionCode ?: 0L).toInt()
-            } else {
-                @Suppress("DEPRECATION") (pkgInfo?.versionCode ?: 0)
-            }
+            val (versionCode, versionName) = readAppVersion(context)
             val result = runCatching {
                 container.updateRepository.checkForUpdate(config, versionCode, versionName)
             }
@@ -353,11 +347,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 onFailure = { e -> UpdateCheckState.Error(e.localizedMessage ?: "تعذّر التحقق من التحديثات") }
             )
         }
-    }
-
-    /** يعيد نتيجة اختبار الإعدادات في لوحة الإدارة إلى الحالة الأولية (مثلاً عند فتح الشاشة من جديد). */
-    fun resetAdminUpdateTest() {
-        _adminUpdateTestState.value = UpdateCheckState.Idle
     }
 
     init {
@@ -415,62 +404,31 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
 
-        // ── ترجمة تفاعلية: تعيد ترجمة القوائم الخام كلما تغيّرت هي أو اللغة ──
-        // *** إصلاح: دائرة تحميل عالقة للأبد (السبب الفعلي المُبلَّغ عنه) ***
-        // كان التعليق هنا يدّعي أن isLoading "يُطفأ تلقائياً" من وصول الحالة
-        // المُترجَمة أدناه، لكن كتلة collect لم تكن تلمس isLoading إطلاقاً -
-        // فقط categories/herbs/blends. المصدر الوحيد الذي يُشعل isLoading=true
-        // عند تغيير اللغة (drop(1).collect أدناه) لا يقابله أي مصدر يُطفئها
-        // بعد ذلك، فتبقى isLoading=true دائماً منذ أول تغيير لغة يفعله
-        // المستخدم - أي أن مؤشر التحميل (دائرة السحب-للتحديث فوق شريط البحث
-        // مثلاً) يبقى ظاهراً بلا توقف إلى أن يُغلق التطبيق فعلياً ويُعاد
-        // تشغيله (عندها يُعاد تشغيل init{} من الصفر). الإصلاح: هذه الكتلة
-        // الآن تُطفئ isLoading أيضاً (بجانب مسح أي خطأ قديم) في كل مرة تصل
-        // فيها نسخة مُترجَمة جديدة، فتتحقق فعلياً الفرضية الأصلية بدل أن
-        // تبقى وعداً غير منفَّذ.
         viewModelScope.launch {
-            // *** إصلاح: أول انبعاث فوري لهذا الدمج (عند بدء التطبيق مباشرة)
-            // يحدث بقوائم خام لا تزال فارغة افتراضياً (_rawCategories/_rawHerbs/
-            // _rawBlends لم تُملأ بعد من الكاش المحلي أو الشبكة - تلك عملية
-            // منفصلة أدناه)، وذلك بمجرد وصول أول قيمة من appLanguage (عادة
-            // أسرع من كتلة الكاش/المزامنة). كانت هذه الكتلة تُطفئ isLoading
-            // دوماً في كل انبعاث (لإصلاح دائرة تحميل تبديل اللغة الموثّق
-            // أدناه)، فتظهر شاشة "لا توجد تصنيفات بعد" فوراً عند أول تشغيل -
-            // قبل أن يبدأ التحميل الفعلي حتى - موهمة المستخدم أن لا شيء يجري،
-            // خصوصاً على اتصال بطيء يأخذ الجلب الحقيقي عدة ثوانٍ ليصل بعدها.
-            // بعض المستخدمين كانوا يسحبون للتحديث يدوياً عند رؤية هذه الشاشة
-            // الفارغة، فيصادف نجاح ذلك لاحقاً (لأن الجلب التلقائي كان سينجح
-            // أصلاً) ويُظَن أن الجلب اليدوي هو ما "شغّل" التحميل. الآن هذا
-            // الانبعاث الأول تحديداً يُحدّث القوائم المعروضة فقط بلا لمس
-            // isLoading/error، تاركاً حالة التحميل بيد كتلة الكاش/المزامنة
-            // أدناه؛ أي انبعاث لاحق (بيانات حقيقية وصلت، أو تبديل لغة) يستمر
-            // بإطفاء isLoading تماماً كالسابق.
-            var isFirstTranslatedEmission = true
+            var isFirstEmission = true
+            var lastLanguage: AppLanguage? = null
             combine(
                 _rawCategories,
                 _rawHerbs,
                 _rawBlends,
                 container.preferencesRepository.appLanguage
             ) { categories, herbs, blends, language ->
-                // عند اختيار الإنجليزية، تُترجَم بيانات الأعشاب/التصنيفات/
-                // الخلطات هنا في نقطة مركزية واحدة (بدل كل شاشة على حدة)،
-                // فتصل مُترجَمة تلقائياً لكل شاشة تعرضها (الرئيسية، كل
-                // الأعشاب، البحث، المفضلة، التصنيفات، التفاصيل، الخلطات...)
-                // دون أي تعديل إضافي في تلك الشاشات. راجع translateHerbs/
-                // translateCategories/translateBlends أدناه.
-                Triple(
-                    translateCategories(categories, language),
-                    translateHerbs(herbs, language),
-                    translateBlends(blends, language)
-                )
-            }.collect { (categories, herbs, blends) ->
-                // يُحدَّث إدراك سيمو لأسماء الفئات هنا في نفس نقطة وصول
-                // البيانات المركزية (بدل كل شاشة على حدة)، فيبقى متزامناً
-                // دوماً مع آخر نسخة من الفئات بصرف النظر عن مصدرها (كاش
-                // محلي أو مزامنة شبكية) — انظر توثيق [HerbCategoryLookup].
+                CatalogInput(categories, herbs, blends, language)
+            }.collectLatest { input ->
+                val languageChanged = lastLanguage != null && lastLanguage != input.language
+                lastLanguage = input.language
+                if (languageChanged) _uiState.value = _uiState.value.copy(isLoading = true)
+                val translated = withContext(Dispatchers.Default) {
+                    Triple(
+                        translateCategories(input.categories, input.language),
+                        translateHerbs(input.herbs, input.language),
+                        translateBlends(input.blends, input.language)
+                    )
+                }
+                val (categories, herbs, blends) = translated
                 HerbCategoryLookup.categoryNames = categories.associate { it.id to it.name }
-                _uiState.value = if (isFirstTranslatedEmission) {
-                    isFirstTranslatedEmission = false
+                _uiState.value = if (isFirstEmission) {
+                    isFirstEmission = false
                     _uiState.value.copy(categories = categories, herbs = herbs, blends = blends)
                 } else {
                     _uiState.value.copy(
@@ -515,7 +473,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 _rawHerbs.value = cached.herbs
                 _rawBlends.value = cached.blends
                 _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+            } else {
+                _syncProgress.value = SyncProgress(fraction = SYNC_START_FRACTION, firstRun = true)
             }
+            syncJob = coroutineContext[Job]
             syncCatalogFromServer(showLoading = cached == null, fromServer = cached == null)
         }
 
@@ -523,17 +484,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         // الوحيد الذي يحتاج فعلاً يرى تعديلاته وتعديلات مشرفين آخرين لحظياً
         // أثناء العمل على المحتوى - راجع startAdminLiveSync ولوغن/لوغ آوت أدناه.
         if (isAdmin) startAdminLiveSync()
-
-        // عند تغيير لغة التطبيق (وليس أول قراءة عند بدء التشغيل، لذا drop(1))،
-        // نظهر مؤشر تحميل صغير فوراً (نفس مؤشر "سحب للتحديث" — راجع
-        // isRefreshing في HomeScreen) بدل ترك الشاشة تبدو متجمّدة طوال مدة
-        // ترجمة كل الأعشاب. الحالة النهائية المُترجَمة تصل لاحقاً من كتلة
-        // combine أعلاه وتُطفئ isLoading تلقائياً.
-        viewModelScope.launch {
-            container.preferencesRepository.appLanguage.drop(1).collect {
-                _uiState.value = _uiState.value.copy(isLoading = true)
-            }
-        }
 
         // ── مزامنة "تعلّم سيمو الذاتي" بين الأجهزة ───────────────────────
         // كانت [PreferencesRepository.aiAutoLearnedExamples] مصدراً محلياً
@@ -600,116 +550,81 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * قراءة واحدة (get()) لكل من التصنيفات/الأعشاب/الخلطات - بدل مستمع حيّ -
-     * ثم تحديث الكاش المحلي بتوقيت هذه المزامنة. يُستدعى من init عند انتهاء
-     * صلاحية الكاش المحلي (٢٤ ساعة)، ومن [refresh] عند طلب المستخدم تحديثاً
-     * يدوياً (fromServer = true هناك لإجبار اتصال حقيقي بالسيرفر بدل
-     * الاكتفاء بكاش Firestore الداخلي - نفس الغرض من معامل fromServer
-     * السابق في fetchHerbs/fetchCategories/fetchBlends).
-     *
-     * مُغلَّفة بمهلة زمنية [CATALOG_SYNC_TIMEOUT_MS] لكل محاولة: مستمع
-     * Firestore الحيّ القديم (addSnapshotListener) كان "يفشل بلطف" تلقائياً
-     * عند سوء الاتصال (يعرض الكاش الداخلي فوراً إن وُجد، أو يُبقي الحالة
-     * معلّقة بانتظار محاولات retryWhen). لكن get() عبر Task.await() هنا قد
-     * يعلق بلا نهاية على اتصال ضعيف/متقطع (خصوصاً أول مستخدم جديد بلا أي
-     * كاش Firestore داخلي بعد) دون أن يرمي استثناءً أو ينجح - فتبقى شاشة
-     * التحميل معلّقة للأبد (isLoading لا يعود false أبداً). withTimeoutOrNull
-     * هنا يضمن دائماً أن تنتهي كل محاولة خلال مدة معقولة.
-     *
-     * وبما أن المهلة (خصوصاً على اتصال ضعيف) قد تُستهلَك دون أي رد فعلي من
-     * الخادم - لا نجاح ولا استثناء واضح - فإن محاولة واحدة فقط كانت تعرض
-     * رسالة الخطأ للمستخدم فوراً وتتركه يضغط "حاول مرة أخرى" يدوياً عدة
-     * مرات حتى تصادف إحدى المحاولات نجاحاً. الآن تُكرَّر المحاولة داخلياً
-     * حتى [MAX_CATALOG_SYNC_ATTEMPTS] مرات (بمهلة قصيرة بين كل محاولة) قبل
-     * إظهار أي خطأ - فيغطّي هذا التكرار الداخلي نفس حالات الاتصال الضعيف
-     * التي كانت تحتاج ضغطات متكررة يدوية، دون أن يشعر المستخدم بها سوى
-     * كتحميل أطول قليلاً عند أول تشغيل.
-     */
-    private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Boolean = false) {
+private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Boolean = false) {
         if (showLoading) _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+        _syncProgress.value = _syncProgress.value.copy(
+            fraction = maxOf(_syncProgress.value.fraction, SYNC_START_FRACTION),
+            failed = false
+        )
 
-        var lastResult: Result<*>? = null
+        var categories: List<Category>? = null
+        var herbs: List<Herb>? = null
+        var blends: List<Blend>? = null
+        var lastError: Throwable? = null
+
         for (attempt in 1..MAX_CATALOG_SYNC_ATTEMPTS) {
-            val result = withTimeoutOrNull(CATALOG_SYNC_TIMEOUT_MS) {
-                runCatching {
-                    // إصلاح سرعة: كانت الطلبات الثلاثة تُنتظَر الواحدة تلو
-                    // الأخرى (تصنيفات ثم أعشاب ثم خلطات) رغم استقلالها التام
-                    // عن بعضها - أي أن زمن أول تحميل (تحديداً أول تثبيت بلا
-                    // كاش محلي بعد) كان مجموع زمن الطلبات الثلاثة مجتمعة، لا
-                    // أبطأها فقط. نفس نمط async/awaitAll المستخدم أصلاً أدناه
-                    // لترجمة القوائم بالتوازي (راجع translateHerbs/
-                    // translateCategories/translateBlends) يُطبَّق هنا أيضاً:
-                    // الطلبات الثلاثة تُطلَق معاً وتُنتظَر معاً، فيهبط زمن
-                    // الانتظار الفعلي إلى أبطأ طلب واحد بدل مجموعها.
-                    //
-                    // *** إصلاح: الخلطات مفصولة الآن عمداً عن التصنيفات/الأعشاب -
-                    // هذا هو السبب الفعلي المُبلَّغ عنه ("أول تثبيت لا يجلب
-                    // البيانات تلقائياً"). كانت الطلبات الثلاثة تُنتظَر معاً عبر
-                    // await() مباشرة داخل نفس coroutineScope، فأي استثناء من
-                    // أيّ منها (بما فيها الخلطات وهي بيانات إضافية مقارنة
-                    // بالتصنيفات/الأعشاب الأساسية للموسوعة) يُلغي البقية فوراً
-                    // (سلوك coroutineScope الافتراضي) ويُفشل المزامنة كاملة -
-                    // حتى لو نجحت التصنيفات والأعشاب فعلياً. ولأن قواعد أمان
-                    // Firestore (راجع firestore.rules) لم تكن تحتوي أي قاعدة
-                    // لمجموعة "blends" أصلاً، كانت كل قراءة لها تُرفض دائماً
-                    // (PERMISSION_DENIED، وهو خطأ دائم وليس مؤقتاً)، فتفشل
-                    // المزامنة بكاملها من أول محاولة بلا أي فائدة من التكرار.
-                    // أول تثبيت (بلا أي كاش محلي يُخفي هذا) يظهر الخطأ فوراً؛
-                    // التثبيتات القديمة تبقى تعرض آخر كاش نجح *قبل* إضافة ميزة
-                    // الخلطات وتتجمّد عليه بصمت. الآن: فشل الخلطات وحدها
-                    // (runCatching محلي) لا يُسقط شيئاً - يُبتلَع، وتبقى آخر
-                    // نسخة معروفة منها كما هي، بينما التصنيفات والأعشاب
-                    // (الأساسية) تستمر بالتحميل والعرض بشكل طبيعي تماماً.
-                    coroutineScope {
-                        val categoriesDeferred = async { container.herbRepository.fetchCategories(fromServer) }
-                        val herbsDeferred = async { container.herbRepository.fetchHerbs(fromServer) }
-                        val blendsDeferred = async { runCatching { container.herbRepository.fetchBlends(fromServer) } }
-                        Triple(categoriesDeferred.await(), herbsDeferred.await(), blendsDeferred.await())
-                    }
+            val useServer = fromServer && attempt < MAX_CATALOG_SYNC_ATTEMPTS
+            coroutineScope {
+                val jobs = mutableListOf<Deferred<Unit>>()
+                if (categories == null) jobs += async {
+                    fetchPart { container.herbRepository.fetchCategories(useServer) }
+                        .onSuccess { categories = it; advanceProgress(SYNC_WEIGHT_CATEGORIES) }
+                        .onFailure { lastError = it }
+                    Unit
                 }
+                if (herbs == null) jobs += async {
+                    fetchPart { container.herbRepository.fetchHerbs(useServer) }
+                        .onSuccess { herbs = it; advanceProgress(SYNC_WEIGHT_HERBS) }
+                        .onFailure { lastError = it }
+                    Unit
+                }
+                if (blends == null) jobs += async {
+                    fetchPart { container.herbRepository.fetchBlends(useServer) }
+                        .onSuccess { blends = it; advanceProgress(SYNC_WEIGHT_BLENDS) }
+                    Unit
+                }
+                jobs.awaitAll()
             }
-
-            if (result != null && result.isSuccess) {
-                val (categories, herbs, blendsResult) = result.getOrThrow()
-                _rawCategories.value = categories
-                _rawHerbs.value = herbs
-                // نجاح الخلطات اختياري: عند فشلها نُبقي آخر نسخة معروفة محلياً
-                // (كاش سابق أو ما كان معروضاً أصلاً) بدل مسحها لمجرد أن هذا
-                // الطلب المحدد لها فشل.
-                val blends = blendsResult.getOrDefault(_rawBlends.value)
-                _rawBlends.value = blends
-                container.preferencesRepository.saveCatalogCache(herbs, categories, blends)
-                _uiState.value = _uiState.value.copy(isLoading = false, error = null)
-                return
-            }
-
-            lastResult = result
-            // لا فائدة من إعادة محاولة أخطاء ليست متعلقة بضعف/انقطاع الاتصال
-            // (كصلاحيات مرفوضة مثلاً) - نخرج فوراً بنفس رسالة الخطأ المعتادة.
-            val exception = result?.exceptionOrNull()
-            if (exception != null && !HerbRepository.isTransientError(exception)) break
-
-            if (attempt < MAX_CATALOG_SYNC_ATTEMPTS) delay(CATALOG_SYNC_RETRY_DELAY_MS)
+            if (categories != null && herbs != null && blends != null) break
+            val blockingFailure = lastError
+            if (categories != null && herbs != null && attempt >= 2) break
+            if (blockingFailure != null && !HerbRepository.isTransientError(blockingFailure)) break
+            if (attempt < MAX_CATALOG_SYNC_ATTEMPTS) delay(CATALOG_SYNC_RETRY_DELAY_MS * attempt)
         }
 
-        when {
-            lastResult == null -> {
-                // انتهت كل المحاولات دون أي رد من Firestore (لا نجاح ولا استثناء) - غالباً اتصال ضعيف/متقطع.
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "تعذّر الاتصال بالخادم خلال مدة معقولة. تحقق من اتصال الإنترنت وحاول مرة أخرى."
-                )
+        val finalCategories = categories
+        val finalHerbs = herbs
+        if (finalCategories != null && finalHerbs != null) {
+            val finalBlends = blends ?: _rawBlends.value
+            _rawCategories.value = finalCategories
+            _rawHerbs.value = finalHerbs
+            _rawBlends.value = finalBlends
+            runCatching {
+                container.preferencesRepository.saveCatalogCache(finalHerbs, finalCategories, finalBlends)
             }
-            else -> {
-                // نبقي أي بيانات معروضة حالياً (من الكاش المحلي مثلاً) ونكتفي
-                // بإظهار الخطأ، بدل مسح القائمة بالكامل عند فشل الشبكة.
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = HerbRepository.describeError(lastResult.exceptionOrNull()!!)
-                )
-            }
+            _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
+            _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+            return
         }
+
+        val hasLocalData = _rawHerbs.value.isNotEmpty()
+        val message = lastError?.let { HerbRepository.describeError(it) }
+            ?: "تعذّر الاتصال بالخادم خلال مدة معقولة. تحقق من اتصال الإنترنت وحاول مرة أخرى."
+        _syncProgress.value = _syncProgress.value.copy(failed = !hasLocalData)
+        _uiState.value = _uiState.value.copy(
+            isLoading = false,
+            error = if (hasLocalData) null else message
+        )
+    }
+
+    private suspend fun <T> fetchPart(block: suspend () -> T): Result<T> {
+        val result = withTimeoutOrNull(CATALOG_SYNC_TIMEOUT_MS) { runCatching { block() } }
+        return result ?: Result.failure(java.util.concurrent.TimeoutException())
+    }
+
+    private fun advanceProgress(weight: Float) {
+        val current = _syncProgress.value
+        _syncProgress.value = current.copy(fraction = (current.fraction + weight).coerceAtMost(SYNC_MAX_BEFORE_DONE))
     }
 
     /**
@@ -719,6 +634,22 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
      * تصل من المستمع تُحفَظ أيضاً بالكاش المحلي فوراً (saveCatalogCache)
      * فيستفيد المستخدم العادي من أحدث بيانات فور خروج الأدمن دون انتظار.
      */
+    private var catalogCacheJob: Job? = null
+
+    private fun scheduleCatalogCacheSave() {
+        catalogCacheJob?.cancel()
+        catalogCacheJob = viewModelScope.launch {
+            delay(CATALOG_CACHE_SAVE_DELAY_MS)
+            runCatching {
+                container.preferencesRepository.saveCatalogCache(
+                    _rawHerbs.value,
+                    _rawCategories.value,
+                    _rawBlends.value
+                )
+            }
+        }
+    }
+
     private fun startAdminLiveSync() {
         if (adminSyncJob?.isActive == true) return
         adminSyncJob = viewModelScope.launch {
@@ -726,6 +657,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 container.herbRepository.observeCategories(),
                 container.herbRepository.observeHerbs()
             ) { categories, herbs -> categories to herbs }
+                .distinctUntilChanged()
                 .catch { e ->
                     _uiState.value = _uiState.value.copy(error = HerbRepository.describeError(e))
                 }
@@ -733,7 +665,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                     _rawCategories.value = categories
                     _rawHerbs.value = herbs
                     _uiState.value = _uiState.value.copy(isLoading = false, error = null)
-                    container.preferencesRepository.saveCatalogCache(herbs, categories, _rawBlends.value)
+                    scheduleCatalogCacheSave()
                 }
         }
         // *** إصلاح: الخلطات كانت مدموجة (combine) هنا مع التصنيفات/الأعشاب في
@@ -748,10 +680,11 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         // الأول: فشله يُبتلَع بصمت وتبقى آخر نسخة معروفة من الخلطات كما هي.
         blendsSyncJob = viewModelScope.launch {
             container.herbRepository.observeBlends()
+                .distinctUntilChanged()
                 .catch { /* يُبتلَع عمداً - راجع التعليق أعلاه */ }
                 .collect { blends ->
                     _rawBlends.value = blends
-                    container.preferencesRepository.saveCatalogCache(_rawHerbs.value, _rawCategories.value, blends)
+                    scheduleCatalogCacheSave()
                 }
         }
     }
@@ -859,7 +792,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
      * outside the once-per-24h automatic sync in init.
      */
     fun refresh() {
-        viewModelScope.launch { syncCatalogFromServer(showLoading = true, fromServer = true) }
+        if (syncJob?.isActive == true) return
+        _syncProgress.value = _syncProgress.value.copy(failed = false)
+        syncJob = viewModelScope.launch { syncCatalogFromServer(showLoading = true, fromServer = true) }
     }
 
     fun toggleFavorite(herbId: String) {
@@ -1263,3 +1198,16 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     }
 
 }
+
+data class SyncProgress(
+    val fraction: Float = 0f,
+    val firstRun: Boolean = false,
+    val failed: Boolean = false
+)
+
+private data class CatalogInput(
+    val categories: List<Category>,
+    val herbs: List<Herb>,
+    val blends: List<Blend>,
+    val language: AppLanguage
+)

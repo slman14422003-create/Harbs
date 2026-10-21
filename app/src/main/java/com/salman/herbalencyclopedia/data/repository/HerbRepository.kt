@@ -8,7 +8,10 @@ import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.retryWhen
@@ -65,7 +68,7 @@ class HerbRepository(
 
     private fun <T> observeCollection(collection: String, clazz: Class<T>): Flow<List<T>> = callbackFlow {
         val registration = db.collection(collection)
-            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            .addSnapshotListener(Dispatchers.Default.asExecutor(), MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
                     close(error)
                     return@addSnapshotListener
@@ -103,17 +106,20 @@ class HerbRepository(
     // One-shot reads
     // ---------------------------------------------------------------------
 
-    suspend fun fetchHerbs(fromServer: Boolean = false): List<Herb> =
-        db.collection("herbs").get(if (fromServer) Source.SERVER else Source.DEFAULT)
-            .await().toObjects(Herb::class.java)
+    suspend fun fetchHerbs(fromServer: Boolean = false): List<Herb> {
+        val snapshot = db.collection("herbs").get(if (fromServer) Source.SERVER else Source.DEFAULT).await()
+        return withContext(Dispatchers.Default) { snapshot.toObjects(Herb::class.java) }
+    }
 
-    suspend fun fetchCategories(fromServer: Boolean = false): List<Category> =
-        db.collection("categories").get(if (fromServer) Source.SERVER else Source.DEFAULT)
-            .await().toObjects(Category::class.java)
+    suspend fun fetchCategories(fromServer: Boolean = false): List<Category> {
+        val snapshot = db.collection("categories").get(if (fromServer) Source.SERVER else Source.DEFAULT).await()
+        return withContext(Dispatchers.Default) { snapshot.toObjects(Category::class.java) }
+    }
 
-    suspend fun fetchBlends(fromServer: Boolean = false): List<Blend> =
-        db.collection("blends").get(if (fromServer) Source.SERVER else Source.DEFAULT)
-            .await().toObjects(Blend::class.java)
+    suspend fun fetchBlends(fromServer: Boolean = false): List<Blend> {
+        val snapshot = db.collection("blends").get(if (fromServer) Source.SERVER else Source.DEFAULT).await()
+        return withContext(Dispatchers.Default) { snapshot.toObjects(Blend::class.java) }
+    }
 
     // ---------------------------------------------------------------------
     // Writes
@@ -228,6 +234,15 @@ class HerbRepository(
     }
 
     suspend fun restoreBackup(json: String) {
+        val operations = withContext(Dispatchers.Default) { parseBackup(json) }
+        operations.chunked(450).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (ref, data) -> batch.set(ref, data) }
+            batch.commit().await()
+        }
+    }
+
+    private fun parseBackup(json: String): List<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any?>>> {
         val root = org.json.JSONObject(json)
         val operations = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any?>>>()
         val categories = root.optJSONArray("categories") ?: org.json.JSONArray()
@@ -240,11 +255,7 @@ class HerbRepository(
             val o = herbs.getJSONObject(i); val id = o.optString("id")
             if (id.isNotBlank()) operations += db.collection("herbs").document(id) to hashMapOf("name" to o.optString("name"), "category_id" to o.optString("categoryId").ifBlank { null }, "benefits" to o.optString("benefits"), "warnings" to o.optString("warnings"), "harms" to o.optString("harms"), "usage" to o.optString("usage"), "notes" to o.optString("notes"), "image_url" to o.optString("imageUrl").ifBlank { null })
         }
-        operations.chunked(450).forEach { chunk ->
-            val batch = db.batch()
-            chunk.forEach { (ref, data) -> batch.set(ref, data) }
-            batch.commit().await()
-        }
+        return operations
     }
 
     companion object {

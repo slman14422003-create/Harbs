@@ -71,9 +71,9 @@ class MainActivity : ComponentActivity() {
     // يُستدعى قبل onCreate وقبل أي Compose/ViewModel: يغلّف الـ Context
     // بلغة المستخدم المحفوظة (عربي/إنجليزي) حتى تتبع كل موارد Android
     // (بما فيها اتجاه RTL/LTR الافتراضي وأي مورد @string لاحق) تلك اللغة
-    // بدل لغة نظام الجهاز نفسه. راجع PreferencesRepository.getSavedLanguageCodeBlocking وLocaleManager.
+    // بدل لغة نظام الجهاز نفسه. راجع PreferencesRepository.getSavedLanguageCode وLocaleManager.
     override fun attachBaseContext(newBase: Context) {
-        val languageCode = PreferencesRepository.getSavedLanguageCodeBlocking(newBase)
+        val languageCode = PreferencesRepository.getSavedLanguageCode(newBase)
         super.attachBaseContext(LocaleManager.wrapContext(newBase, languageCode))
     }
 

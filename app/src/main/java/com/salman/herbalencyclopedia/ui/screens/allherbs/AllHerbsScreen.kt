@@ -24,7 +24,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Herb
-import com.salman.herbalencyclopedia.data.search.HerbSearch
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.salman.herbalencyclopedia.data.search.MatchTier
+import com.salman.herbalencyclopedia.data.search.SearchEngine
+import com.salman.herbalencyclopedia.data.search.SearchHit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.salman.herbalencyclopedia.ui.components.EmptyView
 import com.salman.herbalencyclopedia.ui.components.HerbCard
 import com.salman.herbalencyclopedia.ui.components.LoadingView
@@ -59,24 +65,20 @@ fun AllHerbsScreen(
     // herbs فارغة - أي أول تحميل حصراً - راجع نقطة الاستخدام أدناه.
     isLoading: Boolean = false
 ) {
-    var query by remember { mutableStateOf("") }
-    // نفس إصلاح شاشة البحث المستقلة (SearchScreen): بحث مطبَّع وموسَّع
-    // بمرادفات محلية بدل `contains` حرفي فقط — انظر توثيق [HerbSearch].
-    // هذه القائمة لا تحتاج شرح "أين وُجدت المطابقة" (ذاك خاص بشاشة البحث
-    // المخصصة)، فتُستخرج الأعشاب فقط من النتائج المُفصَّلة.
-    val filtered = remember(query, herbs) {
-        if (query.isBlank()) herbs else HerbSearch.search(query, herbs).map { it.herb }
+    var query by rememberSaveable { mutableStateOf("") }
+    val trimmed = query.trim()
+    val hits by produceState<List<SearchHit<Herb>>?>(null, trimmed, herbs) {
+        if (trimmed.isEmpty()) {
+            value = null
+            return@produceState
+        }
+        delay(150L)
+        value = withContext(Dispatchers.Default) { SearchEngine.searchHerbs(trimmed, herbs) }
     }
-    // كانت هذه القائمة شبكة (LazyVerticalGrid) متعددة الأعمدة: بطاقة العشبة
-    // (HerbCard) مصمَّمة أصلاً كصفّ بعرض كامل (صورة + عنوان + وصف بسطرين +
-    // زر مفضّلة) وليست بطاقة مربّعة، فضغطها إلى عمود بعرض النصف كان يقصّ
-    // نصّها ويُظهر البطاقات جنباً إلى جنب بدل قائمة مقروءة. LazyColumn بعمود
-    // واحد يعرض كل عشبة بعرض كامل تحت التي قبلها، بنفس طراز شاشتي المفضّلة
-    // والبحث.
-    // This screen is a bottom-nav root destination (see HerbalNavGraph), so it
-    // intentionally has no back arrow — matches HomeScreen's top bar. Title
-    // now uses the same icon-badge + subtitle style as Home/Favorites instead
-    // of bare text, so the bar doesn't look empty.
+    val currentHits = hits
+    val matches = remember(currentHits) { currentHits.orEmpty().filter { it.tier == MatchTier.MATCH }.map { it.item } }
+    val suggestions = remember(currentHits) { currentHits.orEmpty().filter { it.tier == MatchTier.SUGGESTION }.map { it.item } }
+    val suggestionsTitle = tr("اقتراحات")
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         // انظر التعليق بنفس المكان في HomeScreen: هذه شاشة جذر أيضاً، وترك
@@ -163,17 +165,43 @@ fun AllHerbsScreen(
                         modifier = Modifier.fillMaxSize(),
                         message = tr("جاري تحميل الأعشاب...")
                     )
-                } else if (filtered.isEmpty()) {
-                    EmptyView(message = tr("لا توجد نتائج لـ \"$query\""), modifier = Modifier.fillMaxSize())
+                } else if (trimmed.isEmpty() && herbs.isEmpty()) {
+                    EmptyView(message = tr("لا توجد أعشاب"), modifier = Modifier.fillMaxSize())
+                } else if (trimmed.isNotEmpty() && currentHits == null) {
+                    Box(Modifier.fillMaxSize())
+                } else if (trimmed.isNotEmpty() && currentHits.isNullOrEmpty()) {
+                    EmptyView(message = tr("لا توجد نتائج لـ \"$trimmed\""), modifier = Modifier.fillMaxSize())
                 } else {
+                    val listContentPadding = PaddingValues(
+                        start = 16.dp, top = 16.dp, end = 16.dp,
+                        bottom = 16.dp + LocalBottomBarInset.current
+                    )
                     LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 16.dp, top = 16.dp, end = 16.dp,
-                            bottom = 16.dp + LocalBottomBarInset.current
-                        ),
+                        contentPadding = listContentPadding,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(filtered, key = { it.id }) { herb -> HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }) }
+                        if (trimmed.isEmpty()) {
+                            items(herbs, key = { it.id }) { herb ->
+                                HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) })
+                            }
+                        } else {
+                            items(matches, key = { "m-${it.id}" }) { herb ->
+                                HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) })
+                            }
+                            if (suggestions.isNotEmpty()) {
+                                item(key = "suggestions-header") {
+                                    Text(
+                                        text = suggestionsTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                                    )
+                                }
+                                items(suggestions, key = { "s-${it.id}" }) { herb ->
+                                    HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) })
+                                }
+                            }
+                        }
                     }
                 }
             }

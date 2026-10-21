@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
+import com.salman.herbalencyclopedia.ui.util.tr
 
 /** بطاقة خلطة، بنفس طراز الزجاج السائل المستخدم في [HerbCard]. */
 @Composable
@@ -75,7 +76,7 @@ fun BlendCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "$ingredientCount مكوّنات من الأعشاب",
+                        text = "$ingredientCount ${tr("مكوّنات من الأعشاب")}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

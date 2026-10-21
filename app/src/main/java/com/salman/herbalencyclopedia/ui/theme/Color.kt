@@ -10,9 +10,6 @@ val LeafGreenGrey40 = Color(0xFF52634E)
 val Earth80 = Color(0xFFE6C599)
 val Earth40 = Color(0xFF7A5230)
 
-val SurfaceLight = Color(0xFFFBFDF7)
-val SurfaceDark = Color(0xFF1A1C18)
-
 /**
  * لوحة ألوان بديلة يختارها المستخدم يدويًا من شاشة الإعدادات عندما يكون
  * خيار "ألوان ديناميكية" (Material You) مُعطّلاً. كل لوحة تحمل ألوانها

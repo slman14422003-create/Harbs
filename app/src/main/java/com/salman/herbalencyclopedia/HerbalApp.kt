@@ -119,6 +119,7 @@ class HerbalApp : Application(), ImageLoaderFactory {
         // IO في الخلفية فلا يؤخر بدء التطبيق، وأي فشل يُعامَل بهدوء تام كما هو
         // موثّق في DictionaryLexicon.
         applicationScope.launch { DictionaryLexicon.preload(this@HerbalApp) }
+        applicationScope.launch { runCatching { container.preferencesRepository.syncLanguageMirror() } }
     }
 
     // بدون هذا، Coil (v2.x) لا يعرف كيف يقرأ روابط data: (base64) —

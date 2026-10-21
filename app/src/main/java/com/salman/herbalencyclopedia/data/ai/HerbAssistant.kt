@@ -111,21 +111,6 @@ object AiConfig {
     val defaultOnlineModel = "gemini-flash-latest"
     val defaultOnlineBaseUrl = ""
 
-    fun resetToDefaults() {
-        similarityThreshold = defaultSimilarityThreshold
-        searchThreshold = defaultSearchThreshold
-        extraStopWords = emptySet()
-        synonyms = emptyMap()
-        trainedExamples = emptyList()
-        trainedMatchThreshold = defaultTrainedThreshold
-        autoLearnedExamples = emptyList()
-        autoLearnEnabled = defaultAutoLearnEnabled
-        // لا يُصفَّر مفتاح/تفعيل الوضع الذكي عبر الإنترنت هنا عمداً: هذا
-        // "إعادة ضبط" لعتبات المطابقة المحلية تحديداً (كما كان قبل هذه
-        // الإضافة)، بينما إعدادات الاتصال بالإنترنت لها مفتاح تصفير مستقل
-        // (AdminToolsScreen) حتى لا يفقد المطوّر مفتاحه بالخطأ عند إعادة
-        // ضبط عتبات غير متعلقة إطلاقاً بالاتصال بالإنترنت.
-    }
 }
 
 /**
@@ -141,6 +126,7 @@ object AiConfig {
  * بلا أي حاجة لتمرير قائمة فئات عبر كل دالة/شاشة تستخدم سيمو.
  */
 object HerbCategoryLookup {
+    @Volatile
     var categoryNames: Map<String, String> = emptyMap()
 }
 
@@ -608,56 +594,7 @@ object HerbAssistant {
 
         fun weightOf(word: String): Double = idf[word] ?: 1.0
 
-        /**
-         * إصلاح خلل حقيقي أُبلغ عنه ("المرادفات وكأنها ما تُستخدم"): كلمة
-         * موسَّعة من [DictionaryLexicon] (قاموس عام ٣٣٠ ألف مدخل) لا تظهر
-         * إطلاقاً في نص هذه الموسوعة تحديداً لا يمكنها أبداً مطابقة أي نقطة
-         * فعلياً (كل [wordsOf] لنقاط الموسوعة مبنية من نفس مفردات هذه
-         * الموسوعة حصراً) — فكل ما تفعله كلمة كهذه هو تضخيم مقام
-         * [weightedSimilarity]/[queryCoverage] (عبر الوزن الافتراضي ١.٠
-         * أعلاه) بلا أي فرصة إطلاقاً للمساهمة بالبسط، أي "تخفيف" صافٍ
-         * للنتيجة بلا أي احتمال فائدة — وهذا بالضبط ما كان يجعل التوسيع
-         * بمرادفات القاموس الخارجي عديم الأثر عملياً بل ضاراً أحياناً، رغم
-         * كونه "مُفعَّلاً" فعلاً بالكود. [filterKnown] تُبقي فقط الكلمات
-         * الموجودة فعلاً بمفردات هذه الموسوعة (فرصة مطابقة حقيقية)، فيُزال
-         * كل هذا التخفيف بلا أي خسارة في الاحتمالات الممكنة أصلاً.
-         */
-        fun filterKnown(words: Set<String>): Set<String> = words.filter { idf.containsKey(it) }.toSet()
-
-        /** وزن الكلمة إن كانت (أو أحد أشكالها) موجودة فعلاً بمفردات الموسوعة، وإلا null. */
-        fun knownWeightOf(word: String): Double? = idf[word] ?: formIdf[word]
-
         fun isKnown(word: String): Boolean = idf.containsKey(word) || formIdf.containsKey(word)
-
-        /** الكلمات المرتبطة تلقائياً (PMI) بكلمة معينة — فارغة إن لم توجد. */
-        fun relatedTo(word: String): List<String> = related[word].orEmpty()
-
-        /**
-         * تصحيح إملائي بسيط: أقرب كلمة من مفردات الموسوعة (مسافة تحرير ≤ 1، أو ≤ 2
-         * للكلمات الطويلة، وبنفس الحرف الأول) لكلمة سؤال غير معروفة. عند التعادل
-         * تُفضَّل الكلمة الأشيع (وزن أقل).
-         */
-        fun closestWord(token: String): String? {
-            val t = ArabicLexicon.stripAl(token)
-            if (t.length < 4) return null
-            val limit = if (t.length >= 7) 2 else 1
-            var best: String? = null
-            var bestDist = limit + 1
-            var bestWeight = Double.MAX_VALUE
-            for ((w, weight) in idf) {
-                if (w.length < 4) continue
-                val sw = ArabicLexicon.stripAl(w)
-                if (sw.length < 4 || sw[0] != t[0] || kotlin.math.abs(sw.length - t.length) > limit) continue
-                val d = ArabicLexicon.editDistanceAtMost(t, sw, limit)
-                if (d > limit) continue
-                if (d < bestDist || (d == bestDist && weight < bestWeight)) {
-                    best = w
-                    bestDist = d
-                    bestWeight = weight
-                }
-            }
-            return best
-        }
 
         /** يوسّع كلمات السؤال بالعلاقات المكتشَفة تلقائياً (إضافة فهم ضمني، لا حذف). */
         fun expand(words: Set<String>): Set<String> =
@@ -818,9 +755,6 @@ object HerbAssistant {
             }
             out
         }
-
-        /** عدد الصياغات المدرَّبة فعلياً (لأغراض العرض/التوثيق فقط). */
-        val phrasingCount: Int get() = flattened.size
 
         /**
          * يطابق سؤال المستخدم (بعد التطبيع) بأطول صياغة مدرَّبة مطابقة تماماً،

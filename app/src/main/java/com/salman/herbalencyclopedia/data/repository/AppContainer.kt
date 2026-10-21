@@ -41,7 +41,7 @@ class AppContainer(context: Context) {
     // ترجمة بيانات الأعشاب/التصنيفات/الخلطات إلى الإنجليزية عبر واجهة جوجل
     // المجانية، مع تخزين مؤقت دائم — راجع AppViewModel.translateHerbs وما شابه.
     val translationRepository: TranslationRepository by lazy {
-        TranslationRepository(context.applicationContext)
+        TranslationRepository.shared(context.applicationContext)
     }
 }
 

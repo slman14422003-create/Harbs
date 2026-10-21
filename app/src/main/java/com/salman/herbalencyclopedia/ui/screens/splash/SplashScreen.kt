@@ -15,6 +15,16 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
+import com.salman.herbalencyclopedia.ui.SyncProgress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +35,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Spa
@@ -63,6 +72,8 @@ private const val SPLASH_MIN_STAGE2_MS = 900L
  * تملك أصلاً مؤشر تحميل/خطأ خاصاً بها.
  */
 private const val SPLASH_MAX_EXTRA_WAIT_MS = 3500L
+private const val SPLASH_AUTO_RETRY_MS = 6000L
+private const val SPLASH_COMPLETE_HOLD_MS = 500L
 
 /**
  * شاشة البداية المخصصة داخل Compose (تظهر بعد شاشة النظام
@@ -122,7 +133,13 @@ private const val SPLASH_MAX_EXTRA_WAIT_MS = 3500L
  * الوسيطة) يعمل تماماً كما كان.
  */
 @Composable
-fun SplashScreen(onFinished: () -> Unit, isDataReady: Boolean = true) {
+fun SplashScreen(
+    onFinished: () -> Unit,
+    isDataReady: Boolean = true,
+    hasData: Boolean = true,
+    syncProgress: SyncProgress = SyncProgress(),
+    onRetry: () -> Unit = {}
+) {
     var stage by remember { mutableStateOf(0) }
     // يصبح true فقط إذا انتهى الحد الأدنى الثابت لعرض الحركة
     // ([SPLASH_MIN_STAGE2_MS]) والبيانات لا تزال غير جاهزة - أي أن الشاشة
@@ -136,7 +153,9 @@ fun SplashScreen(onFinished: () -> Unit, isDataReady: Boolean = true) {
     // راجع التوثيق أعلاه. هذا ما يقرر تشغيل الحركات اللانهائية الأربع أدناه
     // بدل [PerformanceMode.isHighQuality] وحدها.
     val smoothMotionAllowed = rememberSmoothMotionAllowed()
-    val dataReadyState = androidx.compose.runtime.rememberUpdatedState(isDataReady)
+    val dataReadyState = androidx.compose.runtime.rememberUpdatedState(isDataReady && (hasData || !syncProgress.firstRun) && !syncProgress.failed)
+    val progressState = androidx.compose.runtime.rememberUpdatedState(syncProgress)
+    val retryState = androidx.compose.runtime.rememberUpdatedState(onRetry)
 
     val iconScale by animateFloatAsState(
         targetValue = if (stage >= 1) 1f else 0.6f,
@@ -196,9 +215,22 @@ fun SplashScreen(onFinished: () -> Unit, isDataReady: Boolean = true) {
             waitingForData = true
         }
         val deadline = System.currentTimeMillis() + SPLASH_MAX_EXTRA_WAIT_MS
-        while (!dataReadyState.value && System.currentTimeMillis() < deadline) {
+        var failedSince = 0L
+        while (!dataReadyState.value) {
+            val progress = progressState.value
+            if (!progress.firstRun && System.currentTimeMillis() >= deadline) break
+            if (progress.failed) {
+                if (failedSince == 0L) failedSince = System.currentTimeMillis()
+                if (System.currentTimeMillis() - failedSince >= SPLASH_AUTO_RETRY_MS) {
+                    failedSince = 0L
+                    retryState.value()
+                }
+            } else {
+                failedSince = 0L
+            }
             delay(100)
         }
+        if (progressState.value.firstRun) delay(SPLASH_COMPLETE_HOLD_MS)
         onFinished()
     }
 
@@ -321,7 +353,13 @@ fun SplashScreen(onFinished: () -> Unit, isDataReady: Boolean = true) {
                 // والانتظار الفعلي للشبكة أطول من بقية الحالات). بمجرد وصول
                 // البيانات (أو التوقف عن الانتظار) تعود الشاشة لتنتقل
                 // للرئيسية عبر onFinished في LaunchedEffect أعلاه كالمعتاد.
-                AnimatedContent(
+                if (syncProgress.firstRun) {
+                    FirstRunProgress(
+                        progress = syncProgress,
+                        smoothMotionAllowed = smoothMotionAllowed,
+                        onRetry = onRetry
+                    )
+                } else AnimatedContent(
                     targetState = waitingForData,
                     transitionSpec = { fadeIn(tween(300, easing = AppMotion.Smooth)) togetherWith fadeOut(tween(150, easing = AppMotion.Smooth)) },
                     label = "splashLoadingIndicator"
@@ -397,6 +435,96 @@ private fun LoadingDots(smoothMotionAllowed: Boolean) {
                         .size(8.dp)
                         .background(Color.White.copy(alpha = alpha), CircleShape)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirstRunProgress(
+    progress: SyncProgress,
+    smoothMotionAllowed: Boolean,
+    onRetry: () -> Unit
+) {
+    val animated by animateFloatAsState(
+        targetValue = progress.fraction.coerceIn(0f, 1f),
+        animationSpec = if (smoothMotionAllowed) tween(650, easing = AppMotion.Smooth) else tween(0),
+        label = "syncFraction"
+    )
+    val shimmer = if (smoothMotionAllowed) {
+        val transition = rememberInfiniteTransition(label = "syncShimmer")
+        val value by transition.animateFloat(
+            initialValue = -0.4f,
+            targetValue = 1.2f,
+            animationSpec = infiniteRepeatable(tween(1300, easing = AppMotion.Smooth), RepeatMode.Restart),
+            label = "syncShimmerOffset"
+        )
+        value
+    } else -1f
+    val status = when {
+        progress.failed -> "تعذّر تحميل البيانات"
+        animated < 0.15f -> "جاري الاتصال بالخادم..."
+        animated < 0.8f -> "جاري تحميل الأعشاب والتصنيفات..."
+        animated < 0.98f -> "جاري حفظ البيانات..."
+        else -> "اكتمل التحميل"
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(260.dp)) {
+        Text(
+            text = "${(animated * 100).toInt()}%",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+        Spacer(Modifier.height(12.dp))
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.18f))
+        ) {
+            val barWidth = maxWidth
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(barWidth * animated)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = if (progress.failed) 0.45f else 0.95f))
+            )
+            if (!progress.failed && animated > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(barWidth * 0.28f)
+                        .offset(x = barWidth * shimmer)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color.White.copy(alpha = 0.55f), Color.Transparent)
+                            )
+                        )
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = status,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.9f)
+        )
+        if (progress.failed) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "تحقق من الإنترنت، وسنعيد المحاولة تلقائيًا",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.75f)
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onRetry,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+            ) {
+                Text("إعادة المحاولة")
             }
         }
     }
