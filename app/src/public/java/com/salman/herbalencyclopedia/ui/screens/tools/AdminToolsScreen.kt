@@ -14,6 +14,8 @@ import com.salman.herbalencyclopedia.data.model.Herb
 fun AdminToolsScreen(
     categories: List<Category>,
     herbs: List<Herb>,
+    blends: List<com.salman.herbalencyclopedia.data.model.Blend> = emptyList(),
+    onMigrateImages: ((Boolean, String?) -> Unit) -> Unit = {},
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onAddCategory: (String, (Boolean, String?) -> Unit) -> Unit,
