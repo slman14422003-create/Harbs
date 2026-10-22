@@ -38,6 +38,12 @@ class UpdateRepository(
 ) {
     companion object {
         private const val DEFAULT_REPO = "slman14422003-create/Harbs"
+
+        /**
+         * مستودع عام فيه ريليسات نسخة public فقط (APK). يُنشَر إليه تلقائياً من
+         * release.yml، فيمكن قراءته بلا أي توكن بينما المستودع الأصلي يبقى خاصاً.
+         */
+        private const val PUBLIC_RELEASES_REPO = "slman14422003-create/Harbs-releases"
         private const val CONFIG_COLLECTION = "app_config"
         private const val CONFIG_DOC = "update"
 
@@ -135,7 +141,11 @@ class UpdateRepository(
             // حتى لو كانت مفعّلة في Firestore للنسخة العامة.
             val effectiveConfig = if (flavor == "full") {
                 config.copy(useProxyFallback = false, customProxyBaseUrl = null, updateSourceUrl = null)
-            } else config
+            } else {
+                // نسخة public: المصدر الوحيد هو مستودع الريليسات العام، بغض النظر عن
+                // أي قيمة قديمة محفوظة في Firestore (مستودع خاص أو Worker محذوف).
+                config.copy(githubRepo = PUBLIC_RELEASES_REPO, updateSourceUrl = null)
+            }
 
             // إن كان هناك رابط Worker مخصّص (نسخة "public" فقط، بعد الإلغاء
             // أعلاه لنسخة "full")، هو المصدر الوحيد للتحقق من التحديث — لا
@@ -479,7 +489,8 @@ class UpdateRepository(
         currentVersionCode: Int,
         currentVersionName: String
     ): AppUpdateInfo? {
-        val data = fetchCustomSourceRelease(config.updateSourceUrl!!) ?: return null
+        val bases = config.updateSourceUrl!!.split(',', ';', ' ', '\n').map { it.trim() }.filter { it.isNotBlank() }
+        val data = bases.firstNotNullOfOrNull { fetchCustomSourceRelease(it) } ?: return null
 
         val remoteVersionName = config.overrideVersionName ?: data.version
         if (remoteVersionName.isBlank()) return null
