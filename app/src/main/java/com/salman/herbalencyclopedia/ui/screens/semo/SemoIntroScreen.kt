@@ -89,11 +89,17 @@ fun SemoIntroScreen(onAccept: () -> Unit) {
             }
 
             items(semoIntroSections) { section ->
+                // تنبيه كهرماني دافئ بدل الأحمر الصارخ (errorContainer) الذي كان
+                // يخيف المستخدم من أول شاشة؛ يبقى لافتاً لكنه تحذير لا إنذار.
+                val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                val amberBg = if (dark) Color(0xFF3A2F1A) else Color(0xFFFFF1D0)
+                val amberFg = if (dark) Color(0xFFFFD98A) else Color(0xFF5C3D00)
                 Card(
                     shape = MaterialTheme.shapes.extraLarge,
+                    border = if (section.emphasized) androidx.compose.foundation.BorderStroke(1.dp, amberFg.copy(alpha = 0.35f)) else null,
                     colors = CardDefaults.cardColors(
                         containerColor = if (section.emphasized) {
-                            MaterialTheme.colorScheme.errorContainer
+                            amberBg
                         } else {
                             MaterialTheme.colorScheme.surfaceContainer
                         }
@@ -101,7 +107,7 @@ fun SemoIntroScreen(onAccept: () -> Unit) {
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     val contentColor = if (section.emphasized) {
-                        MaterialTheme.colorScheme.onErrorContainer
+                        amberFg
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     }

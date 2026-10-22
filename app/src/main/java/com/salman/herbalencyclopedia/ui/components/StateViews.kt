@@ -1,5 +1,6 @@
 package com.salman.herbalencyclopedia.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -35,18 +36,73 @@ fun LoadingView(modifier: Modifier = Modifier, message: String? = null) {
     }
 }
 
+/**
+ * حالة فارغة مشتركة. القيم الافتراضية تحافظ على الشكل القديم لكل الشاشات
+ * التي لا تمرّر شيئاً إضافياً؛ أما الشاشات المخصّصة (المفضلة، الخلطات)
+ * فتمرّر أيقونة خاصة وعنواناً وزر إجراء، بدل نفس أيقونة "بحث ✕" لكل شيء
+ * وبلا أي خطوة تالية واضحة للمستخدم.
+ */
 @Composable
-fun EmptyView(message: String, modifier: Modifier = Modifier) {
+fun EmptyView(
+    message: String,
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Filled.SearchOff,
+    title: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    accent: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.outline
+) {
+    val rich = title != null || onAction != null
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Filled.SearchOff,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.outline
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = message, color = MaterialTheme.colorScheme.outline)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+            if (rich) {
+                // هالة دائرية متدرّجة خلف الأيقونة بدل أيقونة مجرّدة عائمة.
+                Box(
+                    modifier = Modifier
+                        .size(112.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.radialGradient(
+                                listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.08f))
+                            ),
+                            androidx.compose.foundation.shape.CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(52.dp), tint = accent)
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+                if (title != null) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                if (actionLabel != null && onAction != null) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    GlassButton(onClick = onAction) { Text(actionLabel) }
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.outline
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(text = message, color = MaterialTheme.colorScheme.outline)
+            }
         }
     }
 }

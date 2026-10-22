@@ -86,7 +86,8 @@ private fun lightSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean)
         surface = t(hue, 0.10f, 0.97f),
         onSurface = t(hue, 0.20f, 0.16f),
         surfaceVariant = t(hue, 0.20f, 0.88f),
-        onSurfaceVariant = t(hue, 0.20f, 0.34f),
+        // تباين أعلى للنص الثانوي (الوصف/العناوين الفرعية): 0.34→0.28
+        onSurfaceVariant = t(hue, 0.20f, 0.28f),
         surfaceDim = t(hue, 0.18f, 0.80f),
         surfaceBright = t(hue, 0.10f, 0.98f),
         surfaceContainerLowest = t(hue, 0.08f, 0.99f),
@@ -98,7 +99,7 @@ private fun lightSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean)
         // العادي بوضوح، لا فقط بينهما وبين الخلفية.
         surfaceContainerHigh = t(hue, 0.34f, 0.79f),
         surfaceContainerHighest = t(hue, 0.40f, 0.72f),
-        outline = t(hue, 0.18f, 0.50f),
+        outline = t(hue, 0.18f, 0.44f),
         outlineVariant = t(hue, 0.18f, 0.72f),
         inverseSurface = t(hue, 0.15f, 0.20f),
         inverseOnSurface = t(hue, 0.06f, 0.97f),
@@ -137,7 +138,8 @@ private fun darkSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean):
         surface = t(hue, 0.34f, 0.13f),
         onSurface = t(hue, 0.08f, 0.94f),
         surfaceVariant = t(hue, 0.32f, 0.28f),
-        onSurfaceVariant = t(hue, 0.10f, 0.80f),
+        // تباين أعلى للنص الثانوي على الخلفية الداكنة: 0.80→0.88
+        onSurfaceVariant = t(hue, 0.10f, 0.88f),
         surfaceDim = t(hue, 0.34f, 0.13f),
         surfaceBright = t(hue, 0.24f, 0.42f),
         surfaceContainerLowest = t(hue, 0.36f, 0.09f),
@@ -148,7 +150,7 @@ private fun darkSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean):
         // surfaceContainer العادي، فتبرز كأكثر سطحين "بارزين" فعلياً.
         surfaceContainerHigh = t(hue, 0.36f, 0.31f),
         surfaceContainerHighest = t(hue, 0.40f, 0.37f),
-        outline = t(hue, 0.20f, 0.60f),
+        outline = t(hue, 0.20f, 0.70f),
         outlineVariant = t(hue, 0.24f, 0.34f),
         inverseSurface = t(hue, 0.08f, 0.94f),
         inverseOnSurface = t(hue, 0.16f, 0.18f),

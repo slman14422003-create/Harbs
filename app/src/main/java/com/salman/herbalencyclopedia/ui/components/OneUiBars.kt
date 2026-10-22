@@ -101,8 +101,8 @@ fun GlassTopBar(
         // (تُستخدم فقط حين backdrop متاح وAndroid 12+) من الافتراضي
         // (0.46/0.30) إلى صبغة أعتم بوضوح، فيبقى لون الشريط المميّز (المزيج
         // أعلاه) واضحاً فوق ما يتحرك خلفه بدل أن يطغى التمويه الحقيقي عليه.
-        backdropTintAlphaTop = 0.66f,
-        backdropTintAlphaBottom = 0.52f,
+        backdropTintAlphaTop = 0.80f,
+        backdropTintAlphaBottom = 0.68f,
         // فقاعتا التوهّج الأبيض/الملوّن (blurBubbles) كانتا تُنتجان بقعة
         // ساطعة غير منضبطة المكان فوق الشريط الزجاجي الملوّن حديثاً — تُقرأ
         // كخلل/فراغ أبيض غريب بدل لمعان أنيق، خصوصاً فوق تدرّج ملوّن غامق.
@@ -116,29 +116,22 @@ fun GlassTopBar(
         // يمر خلف الشريط أثناء التمرير، بدل صبغة لونية ثابتة فقط.
         backdrop = LocalGlassBackdrop.current
     ) {
-        if (large) {
-            LargeTopAppBar(
-                title = title,
-                navigationIcon = navigationIcon,
-                actions = actions,
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent
-                ),
-                scrollBehavior = scrollBehavior
-            )
-        } else {
-            TopAppBar(
-                title = title,
-                navigationIcon = navigationIcon,
-                actions = actions,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent
-                ),
-                scrollBehavior = scrollBehavior
-            )
-        }
+        // إصلاح الهيدر الضخم: LargeTopAppBar يحجز نحو 152dp (صف أيقونات علوي
+        // فارغ + عنوان تحته) فيأكل ربع الشاشة ويبقى زر الرجوع/الدعم معلّقاً
+        // بعيداً عن العنوان. الوضع "large" صار صفاً واحداً بارتفاع 84dp:
+        // الأيقونة بجوار شارة العنوان مباشرة، ومع scrollBehavior ينسحب
+        // الشريط عند التمرير للأسفل ويعود فوراً عند التمرير للأعلى.
+        TopAppBar(
+            title = title,
+            navigationIcon = navigationIcon,
+            actions = actions,
+            expandedHeight = if (large) 84.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = Color.Transparent
+            ),
+            scrollBehavior = scrollBehavior
+        )
     }
 }
 
@@ -215,8 +208,11 @@ fun OneUiFloatingNavBar(
             // معها تمييز أيقونات/نص التنقّل فوقه. رفع الشفافية هنا يبقي
             // إحساس "الزجاج الحقيقي" (لا يزال يُرى تحرّك الألوان خلفه) لكن
             // بصبغة أقوى تحمي وضوح خيارات التنقّل.
-            backdropTintAlphaTop = 0.74f,
-            backdropTintAlphaBottom = 0.60f
+            // إصلاح تداخل المحتوى: 0.74/0.60 كانت تُظهر نصوص البطاقات خلف
+            // الشريط وتتداخل مع التسميات. 0.93/0.88 يبقي لمسة الزجاج لكن
+            // بخلفية شبه معتمدة تحمي وضوح أيقونات التنقّل.
+            backdropTintAlphaTop = 0.93f,
+            backdropTintAlphaBottom = 0.88f
         ) {
             Row(
                 modifier = Modifier.padding(6.dp),

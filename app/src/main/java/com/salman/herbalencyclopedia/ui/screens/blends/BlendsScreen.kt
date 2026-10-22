@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Blender
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.ui.components.BlendCard
@@ -34,11 +35,14 @@ fun BlendsScreen(
     onBlendClick: (Blend) -> Unit,
     onAddNew: () -> Unit
 ) {
+    val topBarScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             GlassTopBar(
                 large = true,
+                scrollBehavior = topBarScroll,
                 title = {
                     TopBarBrandTitle(
                         icon = Icons.Filled.Blender,
@@ -66,8 +70,13 @@ fun BlendsScreen(
     ) { padding ->
         if (blends.isEmpty()) {
             EmptyView(
-                message = if (isAdmin) tr("لا توجد خلطات بعد — أضف أول خلطة") else tr("لا توجد خلطات بعد"),
-                modifier = Modifier.padding(padding).fillMaxSize()
+                message = if (isAdmin) tr("أضف أول خلطة لتظهر هنا للجميع") else tr("ستظهر هنا الخلطات العشبية فور إضافتها"),
+                modifier = Modifier.padding(padding).fillMaxSize(),
+                icon = Icons.Filled.Blender,
+                title = tr("لا توجد خلطات بعد"),
+                actionLabel = if (isAdmin) tr("إضافة خلطة") else null,
+                onAction = if (isAdmin) onAddNew else null,
+                accent = MaterialTheme.colorScheme.tertiary
             )
         } else {
             LazyVerticalGrid(

@@ -470,9 +470,19 @@ fun SemoAssistantScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { sendMessage(inputText) })
                 )
-                GlassIconButton(
+                // زر إرسال بلون الهوية الصريح عند وجود نص، ورمادي هادئ حين يكون
+                // معطّلاً — بدل زجاج باهت لا يُفرَّق فيه بين الحالتين.
+                val canSend = inputText.isNotBlank() && !isThinking
+                FilledIconButton(
                     onClick = { sendMessage(inputText) },
-                    enabled = inputText.isNotBlank() && !isThinking
+                    enabled = canSend,
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, tr("إرسال"))
                 }
@@ -519,7 +529,8 @@ private fun WelcomeState(attached: List<Herb>, allHerbs: List<Herb>, onSuggestio
         )
         Spacer(Modifier.height(20.dp))
         val suggestions = remember(attached, allHerbs) { HerbAssistant.quickSuggestions(attached, allHerbs) }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // عرض موحّد كامل لكل اقتراح بدل بطاقات بعروض مختلفة حسب طول النص.
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             suggestions.forEach { suggestion ->
                 SuggestionCard(suggestion) { onSuggestionClick(suggestion) }
             }
@@ -531,16 +542,17 @@ private fun WelcomeState(attached: List<Herb>, allHerbs: List<Herb>, onSuggestio
 private fun SuggestionCard(text: String, onClick: () -> Unit) {
     Card(
         onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
-            Text(tr(text), style = MaterialTheme.typography.bodyMedium)
+            Text(tr(text), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -722,18 +734,9 @@ private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier, onRa
 @Composable
 private fun TypingBubble(modifier: Modifier = Modifier) {
     val smoothAllowed = rememberSmoothMotionAllowed()
-    val alphaValue = if (smoothAllowed) {
-        val transition = rememberInfiniteTransition(label = "typing")
-        val animated by transition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(AppMotion.smooth(AppMotion.Slow), RepeatMode.Reverse),
-            label = "typingAlpha"
-        )
-        animated
-    } else {
-        1f
-    }
+    // ثلاث نقاط متتابعة النبض (مؤشر كتابة مألوف) بدل نص يومض؛ تتوقف عند
+    // عدم السماح بالحركة المتصلة كما بقية حركات التطبيق.
+    val transition = if (smoothAllowed) rememberInfiniteTransition(label = "typing") else null
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         AssistantAvatar(size = 28.dp)
         Spacer(Modifier.width(6.dp))
@@ -741,13 +744,34 @@ private fun TypingBubble(modifier: Modifier = Modifier) {
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
-            Text(
-                tr("سيمو يكتب…"),
-                modifier = Modifier
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .alpha(alphaValue),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(3) { i ->
+                    val dotAlpha = if (transition != null) {
+                        val a by transition.animateFloat(
+                            initialValue = 0.25f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                androidx.compose.animation.core.tween(520, easing = AppMotion.Smooth),
+                                RepeatMode.Reverse,
+                                initialStartOffset = androidx.compose.animation.core.StartOffset(i * 170)
+                            ),
+                            label = "typingDot$i"
+                        )
+                        a
+                    } else 0.7f
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .alpha(dotAlpha)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
         }
     }
 }

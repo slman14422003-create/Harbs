@@ -1,8 +1,5 @@
 package com.salman.herbalencyclopedia.ui.components
 
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.os.Build
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -22,14 +19,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode
@@ -169,29 +163,24 @@ private fun BlurredBlob(
     highQuality: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (highQuality && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        // كانت RenderEffect.createBlurEffect تُستدعى داخل graphicsLayer{} هنا،
-        // وهذا المكوّن يُعاد رسمه باستمرار (لا مرة واحدة فقط) بسبب حركة
-        // glowAlpha اللانهائية التي تُغيّر شفافية اللون كل إطار طوال عمر
-        // التطبيق بالكامل — أي تخصيص RenderEffect جديد نحو 60 مرة/ثانية لكل
-        // من الفقاعتين معاً، باستمرار وبلا داعٍ (نصف قطر التمويه 90f ثابت
-        // دوماً). الآن يُنشأ مرة واحدة فقط عبر remember.
-        val blurEffect = remember {
-            RenderEffect.createBlurEffect(90f, 90f, Shader.TileMode.CLAMP).asComposeRenderEffect()
-        }
-        Box(
-            modifier = modifier
-                .size(size)
-                .graphicsLayer { renderEffect = blurEffect }
-                .background(color.copy(alpha = alpha), CircleShape)
-        )
-    } else {
-        // بلا تمويه حقيقي في الوضع الاقتصادي أو ما قبل أندرويد 12: دائرة
-        // بشفافية أقل فقط، بلا تكلفة RenderEffect.
-        Box(
-            modifier = modifier
-                .size(size)
-                .background(color.copy(alpha = alpha * 0.5f), CircleShape)
-        )
-    }
+    // إصلاح "المستطيلات الحادة": RenderEffect blur داخل graphicsLayer كان
+    // يُقصّ عند حدود الطبقة (مربّع بحجم size) لأن الدائرة تملأها بالكامل،
+    // فيظهر ضوء مقصوص بحواف مستطيلة على الشاشة. التدرّج الشعاعي ينتهي
+    // بشفافية 0 قبل الحافة تماماً، فلا حواف أبداً، وهو أخفّ كلفة على
+    // المعالج من التمويه الحقيقي ويعمل على كل إصدارات أندرويد.
+    val peak = if (highQuality) alpha else alpha * 0.5f
+    Box(
+        modifier = modifier
+            .size(size)
+            .background(
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to color.copy(alpha = peak),
+                        0.45f to color.copy(alpha = peak * 0.55f),
+                        1.0f to Color.Transparent
+                    )
+                ),
+                CircleShape
+            )
+    )
 }

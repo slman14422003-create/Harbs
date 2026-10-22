@@ -11,6 +11,11 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material3.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,34 +84,93 @@ fun HerbCard(
             ) {
                 // صورة العشبة محتوى فوق طبقة الزجاج (content) وليست جزءاً
                 // من الطبقة المموَّهة، فتبقى واضحة تماماً وغير متأثرة بالتمويه.
-                HerbThumbnail(imageUrl = herb.imageUrl)
+                HerbThumbnail(imageUrl = herb.imageUrl, size = 76.dp)
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = herb.name,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = herb.benefits,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    // شارة بأهم فائدة (العنوان قبل النقطتين) ثم وصف نظيف بسطرين،
+                    // بدل نص خام يبدأ برمز "○" ويُقطع في منتصف الجملة.
+                    val summary = remember(herb.benefits) { summarizeBenefits(herb.benefits) }
+                    if (summary.headline != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = summary.headline,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (summary.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = summary.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                GlassIconButton(onClick = onToggleFavorite, size = 38.dp) {
+                // نبضة "قلب" نابضة عند الإضافة للمفضلة بدل تبديل مفاجئ للأيقونة.
+                val heartScale = remember { Animatable(1f) }
+                LaunchedEffect(isFavorite) {
+                    if (isFavorite) {
+                        heartScale.snapTo(0.7f)
+                        heartScale.animateTo(
+                            1f,
+                            spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessMedium)
+                        )
+                    } else {
+                        heartScale.snapTo(1f)
+                    }
+                }
+                GlassIconButton(onClick = onToggleFavorite, size = 40.dp) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = null,
-                        tint = if (isFavorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+                        tint = if (isFavorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.scale(heartScale.value)
                     )
                 }
             }
         }
+    }
+}
+
+private class BenefitsSummary(val headline: String?, val description: String)
+
+/** يزيل رموز التعداد (○ • · - ...) ويفصل العنوان (قبل أول ":") عن الوصف. */
+private fun summarizeBenefits(raw: String): BenefitsSummary {
+    val bulletChars = "○●•·▪◦■□-–—*✓✔►▶ \t"
+    val lines = raw.lineSequence()
+        .map { it.trim().trimStart { c -> c in bulletChars }.trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+    if (lines.isEmpty()) return BenefitsSummary(null, "")
+    val first = lines.first()
+    val colon = first.indexOf(':')
+    return if (colon in 3..30) {
+        val rest = (listOf(first.substring(colon + 1).trim()) + lines.drop(1))
+            .filter { it.isNotEmpty() }
+            .joinToString(" • ")
+        BenefitsSummary(first.substring(0, colon).trim(), rest)
+    } else {
+        BenefitsSummary(null, lines.joinToString(" • "))
     }
 }
 
@@ -123,7 +187,9 @@ fun HerbThumbnail(
     size: androidx.compose.ui.unit.Dp = 56.dp,
     previewOnClick: Boolean = false
 ) {
-    val shape = CircleShape
+    // مربّع بزوايا مدوّرة وقصّ موحّد (Crop) بدل دائرة بإطار أبيض تختلف
+    // خلفيات صورها؛ نصف القطر يتناسب مع الحجم ليبدو متناسقاً في كل مكان.
+    val shape = RoundedCornerShape(size * 0.26f)
     var showPreview by remember { mutableStateOf(false) }
 
     if (imageUrl.isNullOrBlank()) {
@@ -144,9 +210,11 @@ fun HerbThumbnail(
         AsyncImage(
             model = imageUrl,
             contentDescription = null,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(size)
                 .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .then(
                     if (previewOnClick) Modifier.clickable { showPreview = true } else Modifier
                 )

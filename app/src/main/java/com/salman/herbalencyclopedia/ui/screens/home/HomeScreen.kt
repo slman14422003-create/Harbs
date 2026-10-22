@@ -21,9 +21,12 @@ import androidx.compose.runtime.remember
 import com.salman.herbalencyclopedia.ui.util.tr
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
@@ -93,7 +96,9 @@ fun HomeScreen(
 ) {
     // مرة واحدة فقط لكل دخول للشاشة — راجع تعليق greetingForNow أعلاه.
     val greeting = remember { greetingForNow() }
+    val topBarScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         // هذه الشاشة تظهر دائماً فوق OneUiFloatingNavBar (شاشة جذر ضمن
         // topRoutes)، والـBox الخارجي في HerbalNavGraph يكون قد حجز أصلاً
@@ -108,6 +113,7 @@ fun HomeScreen(
         topBar = {
             GlassTopBar(
                 large = true,
+                scrollBehavior = topBarScroll,
                 // التطبيق بواجهة عربية (RTL)، وMaterial يعكس ترتيب الشريط
                 // العلوي تلقائياً في هذه الحالة: عنصر navigationIcon يظهر
                 // عند الحافة "القائدة" لاتجاه القراءة، وهي أقصى يمين الشاشة
@@ -184,10 +190,11 @@ fun HomeScreen(
                     onClick = onSearchClick
                 )
                 QuickAction(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1.35f),
                     icon = Icons.Filled.AutoAwesome,
                     label = tr("سيمو"),
-                    onClick = onSemoClick
+                    onClick = onSemoClick,
+                    highlighted = true
                 )
                 QuickAction(
                     modifier = Modifier.weight(1f),
@@ -291,8 +298,10 @@ private fun QuickAction(
             .height(54.dp)
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp
+        // سيمو هو الإجراء المميّز بالصفحة: تدرّج بلوني الهوية ونص فوقه
+        // بدل ثلاث بطاقات متطابقة تماماً لا يُعرف أيّها الأهم.
+        color = if (highlighted) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = if (highlighted) 0.dp else 2.dp
     ) {
         Row(
             // كان padding أفقي 16.dp مع Spacer عرضه 8.dp يترك مساحة ضيقة
@@ -303,14 +312,29 @@ private fun QuickAction(
             // الأخير) وحده مقطوعاً. تقليل الحشو والفراغ بينهما يمنح النص
             // مساحة إضافية كافية، و maxLines/overflow يبقيان كشبكة أمان
             // نهائية تمنع تكرار المشكلة مع أي تسمية أطول مستقبلاً.
-            Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (highlighted) Modifier.background(
+                        Brush.linearGradient(
+                            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                        )
+                    ) else Modifier
+                )
+                .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+            )
             Spacer(Modifier.width(6.dp))
             Text(
                 label,
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.Unspecified,
+                fontWeight = if (highlighted) FontWeight.Bold else null,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 softWrap = false,

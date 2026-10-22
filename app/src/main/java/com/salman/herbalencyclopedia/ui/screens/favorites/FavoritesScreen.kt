@@ -12,6 +12,7 @@ import com.salman.herbalencyclopedia.ui.components.LocalBottomBarInset
 import com.salman.herbalencyclopedia.ui.components.TopBarBrandTitle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Herb
 import com.salman.herbalencyclopedia.ui.components.EmptyView
@@ -23,7 +24,8 @@ import com.salman.herbalencyclopedia.ui.util.tr
 fun FavoritesScreen(
     favoriteHerbs: List<Herb>,
     onHerbClick: (Herb) -> Unit,
-    onToggleFavorite: (String) -> Unit
+    onToggleFavorite: (String) -> Unit,
+    onBrowseClick: () -> Unit = {}
 ) {
     // Bottom-nav root destination — no back arrow, same as HomeScreen.
     // Title now mirrors HomeScreen's "brand badge" style (icon + title +
@@ -35,7 +37,9 @@ fun FavoritesScreen(
     } else {
         tr("${favoriteHerbs.size} عشبة محفوظة")
     }
+    val topBarScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         // انظر التعليق بنفس المكان في HomeScreen: هذه شاشة جذر أيضاً، وترك
         // الحافة السفلية الافتراضية هنا يُضاعف الفراغ فوق الشريط العائم.
@@ -43,6 +47,7 @@ fun FavoritesScreen(
         topBar = {
             GlassTopBar(
                 large = true,
+                scrollBehavior = topBarScroll,
                 title = {
                     TopBarBrandTitle(
                         icon = Icons.Filled.Favorite,
@@ -55,7 +60,15 @@ fun FavoritesScreen(
         }
     ) { padding ->
         if (favoriteHerbs.isEmpty()) {
-            EmptyView(message = tr("لم تُضِف أي عشبة إلى المفضلة بعد"), modifier = Modifier.padding(padding))
+            EmptyView(
+                message = tr("اضغط على القلب في أي عشبة لتجدها هنا بسرعة"),
+                modifier = Modifier.padding(padding),
+                icon = Icons.Filled.Favorite,
+                title = tr("مفضلتك فارغة"),
+                actionLabel = tr("تصفّح الأعشاب"),
+                onAction = onBrowseClick,
+                accent = MaterialTheme.colorScheme.error
+            )
         } else {
             // نفس إصلاح AllHerbsScreen: عمود واحد ثابت كان يمدّد البطاقة
             // بعرض الشاشة كاملاً على تابلت. Adaptive يحسب عدد الأعمدة من

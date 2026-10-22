@@ -43,6 +43,16 @@ private fun iconFor(category: Category): ImageVector {
     val key = (category.icon ?: category.name)
     val n = category.name
     return when {
+        // أسماء الفصائل النباتية (حلمية، شفوية، كتانية...) لا تطابق أي كلمة
+        // أدناه، فكانت كلها تسقط على أيقونة Eco نفسها. أيقونات نباتية خاصة
+        // بكل فصيلة تعرفها، وتناوب ثابت بالـhash لأي فصيلة جديدة.
+        n.contains("حلم") || n.contains("خيم") -> Icons.Filled.Grain
+        n.contains("شفو") || n.contains("نعناع") -> Icons.Filled.Grass
+        n.contains("كتان") -> Icons.Filled.LocalFlorist
+        n.contains("خباز") -> Icons.Filled.FilterVintage
+        n.contains("سمس") -> Icons.Filled.Spa
+        n.contains("رعي") -> Icons.Filled.Park
+        n.contains("بقول") -> Icons.Filled.Eco
         key.contains("digest", true) || n.contains("هضم") || n.contains("معدة") -> Icons.Filled.Restaurant
         key.contains("immun", true) || n.contains("مناع") -> Icons.Filled.Shield
         key.contains("skin", true) || n.contains("جلد") || n.contains("بشرة") -> Icons.Filled.Face
@@ -56,9 +66,14 @@ private fun iconFor(category: Category): ImageVector {
         key.contains("kidney", true) || n.contains("كلى") || n.contains("بول") -> Icons.Filled.WaterDrop
         key.contains("bone", true) || n.contains("عظام") || n.contains("مفاصل") -> Icons.Filled.Accessibility
         key.contains("liver", true) || n.contains("كبد") || n.contains("سموم") -> Icons.Filled.FilterAlt
-        else -> Icons.Filled.Eco
+        else -> botanicalIcons[Math.floorMod(category.name.hashCode(), botanicalIcons.size)]
     }
 }
+
+private val botanicalIcons = listOf(
+    Icons.Filled.Eco, Icons.Filled.Yard, Icons.Filled.Forest,
+    Icons.Filled.Nature, Icons.Filled.EmojiNature, Icons.Filled.Spa
+)
 
 private fun colorFor(category: Category): Color =
     categoryPalette[(category.id.hashCode().takeIf { category.id.isNotBlank() } ?: category.name.hashCode())
@@ -136,17 +151,21 @@ fun CategoryCard(
             // أعلاه: 0.14 كانت شبه غير مرئية كخلفية مستقلة عن النص نفسه؛
             // 0.22 مع حدّ خفيف يعطي الشارة حدوداً واضحة كعنصر منفصل بدل
             // بقعة لون باهتة خلف الرقم فقط.
+            // شارة العدد: خلفية صلبة بلون التصنيف ونص أبيض بدل نص بلون التصنيف
+            // نفسه فوق خلفية شبه شفافة (تباين ضعيف جداً على الأخضر الداكن).
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = accent.copy(alpha = 0.22f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                shape = RoundedCornerShape(12.dp),
+                color = accent
             ) {
                 Text(
                     "$herbCount",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accent,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 30.dp)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
         }

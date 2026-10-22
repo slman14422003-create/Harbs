@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import com.salman.herbalencyclopedia.ui.theme.staggeredEntrance
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import com.salman.herbalencyclopedia.ui.components.GlassIconButton
 import com.salman.herbalencyclopedia.ui.components.GlassTopBar
@@ -21,6 +23,7 @@ import com.salman.herbalencyclopedia.ui.components.LocalBottomBarInset
 import com.salman.herbalencyclopedia.ui.components.TopBarBrandTitle
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Herb
@@ -79,7 +82,9 @@ fun AllHerbsScreen(
     val matches = remember(currentHits) { currentHits.orEmpty().filter { it.tier == MatchTier.MATCH }.map { it.item } }
     val suggestions = remember(currentHits) { currentHits.orEmpty().filter { it.tier == MatchTier.SUGGESTION }.map { it.item } }
     val suggestionsTitle = tr("اقتراحات")
+    val topBarScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         // انظر التعليق بنفس المكان في HomeScreen: هذه شاشة جذر أيضاً، وترك
         // الحافة السفلية الافتراضية هنا يُضاعف الفراغ فوق الشريط العائم.
@@ -87,6 +92,7 @@ fun AllHerbsScreen(
         topBar = {
             GlassTopBar(
                 large = true,
+                scrollBehavior = topBarScroll,
                 title = {
                     TopBarBrandTitle(
                         icon = Icons.Filled.MenuBook,
@@ -181,8 +187,11 @@ fun AllHerbsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (trimmed.isEmpty()) {
-                            items(herbs, key = { it.id }) { herb ->
-                                HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) })
+                            itemsIndexed(herbs, key = { _, h -> h.id }) { index, herb ->
+                                HerbCard(
+                                    herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) },
+                                    modifier = Modifier.staggeredEntrance(index)
+                                )
                             }
                         } else {
                             items(matches, key = { "m-${it.id}" }) { herb ->

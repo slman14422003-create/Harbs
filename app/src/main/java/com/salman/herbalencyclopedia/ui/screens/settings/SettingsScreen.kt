@@ -587,15 +587,41 @@ private fun FontScaleRow(fontScale: Int, onFontScaleChange: (Int) -> Unit) {
             )
         }
         Spacer(Modifier.height(10.dp))
+        val sliderInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        // مقبض دائري واضح بدل الخط العمودي الافتراضي الذي كان يلتصق
+        // بحافة المسار، ومسار بنقاط توقّف متناسقة مع المقبض.
         Slider(
             value = fontScale.toFloat(),
             onValueChange = { onFontScaleChange(it.roundToInt()) },
             valueRange = 0f..4f,
-            steps = 3
+            steps = 3,
+            interactionSource = sliderInteraction,
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = sliderInteraction,
+                    thumbSize = androidx.compose.ui.unit.DpSize(26.dp, 26.dp),
+                    colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary)
+                )
+            },
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    sliderState = sliderState,
+                    modifier = Modifier.height(10.dp),
+                    thumbTrackGapSize = 4.dp,
+                    trackInsideCornerSize = 2.dp,
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        activeTickColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
+                        inactiveTickColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    )
+                )
+            }
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaletteRow(
     enabled: Boolean,
@@ -616,16 +642,14 @@ private fun PaletteRow(
             }
         }
         Spacer(Modifier.height(14.dp))
-        Row(
+        // شبكة مرتّبة تلتفّ على أكثر من سطر بدل صفّ واحد مقصوص من الجانب:
+        // كل الألوان ظاهرة دفعة واحدة بلا حاجة لاكتشاف التمرير الأفقي.
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                // لوحات الألوان أصبحت تسعاً بعد إضافة كهرماني/نيلي/زمردي (انظر
-                // Color.kt)؛ بعرض ثابت بلا تمرير كانت ستنضغط الدوائر أو تفيض
-                // عن عرض الشاشة على الجوالات الضيقة. التمرير الأفقي هنا يحافظ
-                // على حجم كل دائرة كاملاً بدل ضغطها.
-                .horizontalScroll(rememberScrollState())
                 .alpha(if (enabled) 1f else 0.4f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             ThemePalette.entries.forEach { palette ->
                 PaletteSwatch(
@@ -653,7 +677,7 @@ private fun PaletteSwatch(
     val isNone = palette == ThemePalette.NONE
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(42.dp)
             .clip(CircleShape)
             .background(if (isNone) Color(0xFFE0E0E0) else palette.swatch)
             .border(
