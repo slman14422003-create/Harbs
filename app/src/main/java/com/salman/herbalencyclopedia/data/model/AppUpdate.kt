@@ -1,5 +1,6 @@
 package com.salman.herbalencyclopedia.data.model
 
+
 /**
  * Admin-editable update settings, stored in Firestore at "app_config/update"
  * (same project as the app's other data, editable from the app's admin panel).
