@@ -132,16 +132,7 @@ fun AmbientBackground(modifier: Modifier = Modifier) {
 
         // وريقتان زخرفيتان خافتتان جداً — نفس هوية شاشة البداية، بحضور
         // بصري شبه معدوم كي لا تُلهي عن المحتوى فوقها.
-        Icon(
-            imageVector = Icons.Filled.Spa,
-            contentDescription = null,
-            tint = scheme.onBackground.copy(alpha = 0.035f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = (-30).dp, y = 8.dp)
-                .size(150.dp)
-                .rotate(-18f)
-        )
+        // أُزيلت الورقة العلوية: كانت تظهر كقوس فاتح غريب أسفل الهيدر.
         Icon(
             imageVector = Icons.Filled.Spa,
             contentDescription = null,

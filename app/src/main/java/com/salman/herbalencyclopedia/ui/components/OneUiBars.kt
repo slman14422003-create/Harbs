@@ -48,12 +48,14 @@ fun TopBarBrandTitle(
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Medium
-            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }
@@ -185,6 +187,9 @@ fun OneUiFloatingNavBar(
         // الظل تحت الشريط أُزيل بالكامل بناءً على طلب المستخدم — بلا أي
         // هالة/تظليل مرسومة أسفل الشريط، فقط سطح الزجاج نفسه أدناه.
 
+        // طبقة صلبة شبه معتمة تحت الزجاج: بعض مسارات الرسم (بلا backdrop أو
+        // بوضع أداء أدنى) تترك 15-26% شفافية فتظهر نصوص البطاقات خلف الشريط.
+        Box(Modifier.background(container.copy(alpha = 0.97f), shape)) {
         LiquidGlassSurface(
             shape = shape,
             tint = container,
@@ -227,6 +232,7 @@ fun OneUiFloatingNavBar(
                     )
                 }
             }
+        }
         }
     }
 }

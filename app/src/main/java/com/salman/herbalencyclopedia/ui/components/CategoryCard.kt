@@ -34,9 +34,11 @@ import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
  * تتكرر الألوان بلا داعٍ.
  */
 private val categoryPalette = listOf(
-    Color(0xFF2E7D32), Color(0xFF1565C0), Color(0xFFAD1457),
-    Color(0xFFEF6C00), Color(0xFF00695C), Color(0xFF6A1B9A),
-    Color(0xFFC62828), Color(0xFF00838F)
+    // درجات خضراء/زيتونية/فيروزية مع ذهبي دافئ واحد — بدون أحمر/وردي يوحي
+    // بالخطر لتصنيفات لا علاقة لها بالسمية.
+    Color(0xFF2E7D32), Color(0xFF00796B), Color(0xFF558B2F),
+    Color(0xFFB7791F), Color(0xFF00695C), Color(0xFF33691E),
+    Color(0xFF8D6E1F), Color(0xFF00838F)
 )
 
 private fun iconFor(category: Category): ImageVector {

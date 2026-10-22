@@ -318,7 +318,10 @@ private fun QuickAction(
                 .then(
                     if (highlighted) Modifier.background(
                         Brush.linearGradient(
-                            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.22f)
+                            )
                         )
                     ) else Modifier
                 )

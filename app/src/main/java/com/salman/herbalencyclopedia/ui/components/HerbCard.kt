@@ -1,6 +1,8 @@
 package com.salman.herbalencyclopedia.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -121,7 +123,7 @@ fun HerbCard(
                             text = summary.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -152,6 +154,13 @@ fun HerbCard(
     }
 }
 
+/** يدمج الأسطر بمسافة (وفاصلة نقطة عند الحاجة) بدل رمز "•" الغريب. */
+private fun joinSentences(parts: List<String>): String =
+    parts.filter { it.isNotEmpty() }.reduceOrNull { acc, next ->
+        val end = acc.last()
+        if (end in ".،؛!؟:…") "$acc $next" else "$acc. $next"
+    } ?: ""
+
 private class BenefitsSummary(val headline: String?, val description: String)
 
 /** يزيل رموز التعداد (○ • · - ...) ويفصل العنوان (قبل أول ":") عن الوصف. */
@@ -165,12 +174,10 @@ private fun summarizeBenefits(raw: String): BenefitsSummary {
     val first = lines.first()
     val colon = first.indexOf(':')
     return if (colon in 3..30) {
-        val rest = (listOf(first.substring(colon + 1).trim()) + lines.drop(1))
-            .filter { it.isNotEmpty() }
-            .joinToString(" • ")
+        val rest = joinSentences(listOf(first.substring(colon + 1).trim()) + lines.drop(1))
         BenefitsSummary(first.substring(0, colon).trim(), rest)
     } else {
-        BenefitsSummary(null, lines.joinToString(" • "))
+        BenefitsSummary(null, joinSentences(lines))
     }
 }
 
@@ -211,10 +218,17 @@ fun HerbThumbnail(
             model = imageUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            // تعتيم خفيف للصور في الوضع الداكن كي لا تتنافر خلفياتها البيضاء
+            // مع الثيم، وإطار رفيع يحدّد حافة الصورة.
+            colorFilter = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                    androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
+                ) else null,
             modifier = Modifier
                 .size(size)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                 .then(
                     if (previewOnClick) Modifier.clickable { showPreview = true } else Modifier
                 )

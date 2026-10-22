@@ -164,6 +164,13 @@ fun AllHerbsScreen(
                     placeholder = { Text(tr("ابحث في الموسوعة")) },
                     singleLine = true,
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                    // خلفية ممتلئة بلون السطح وحدّ هادئ بدل الإطار الأخضر المضيء.
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    ),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 )
                 if (isLoading && herbs.isEmpty()) {

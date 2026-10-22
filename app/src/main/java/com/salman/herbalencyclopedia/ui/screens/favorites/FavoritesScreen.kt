@@ -33,7 +33,7 @@ fun FavoritesScreen(
     // empty/unfinished next to Home's richer top bar and the floating
     // bottom nav's polish.
     val subtitle = if (favoriteHerbs.isEmpty()) {
-        tr("لم تُضِف أي عشبة بعد")
+        ""
     } else {
         tr("${favoriteHerbs.size} عشبة محفوظة")
     }
