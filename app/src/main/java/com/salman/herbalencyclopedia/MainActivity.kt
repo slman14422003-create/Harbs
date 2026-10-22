@@ -99,13 +99,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val systemSplash = installSplashScreen()
         systemSplash.setKeepOnScreenCondition { !prefsReady }
-        systemSplash.setOnExitAnimationListener { provider ->
-            provider.view.animate()
-                .alpha(0f)
-                .setDuration(220L)
-                .withEndAction { provider.remove() }
-                .start()
-        }
         super.onCreate(savedInstanceState)
         // ═══ طلب المستخدم: منع لقطة الشاشة والتسجيل — نسخة public فقط ═══
         // سابقاً كان FLAG_SECURE يُفعَّل فقط أثناء شاشات الإدارة (المسارات

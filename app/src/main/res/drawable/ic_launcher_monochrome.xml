@@ -9,7 +9,6 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:scaleX="0.8" android:scaleY="0.8" android:pivotX="57" android:pivotY="54">
 
     <!-- الورقة -->
     <path
@@ -26,5 +25,4 @@
         android:strokeWidth="2.4"
         android:strokeLineCap="round"
         android:fillColor="#00000000" />
-    </group>
 </vector>

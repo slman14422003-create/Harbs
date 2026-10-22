@@ -59,14 +59,12 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.painterResource
-import com.salman.herbalencyclopedia.R
 import com.salman.herbalencyclopedia.ui.util.tr
 import com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed
 import kotlinx.coroutines.delay
 
 /** الحد الأدنى لعرض المرحلة الثانية (النص + النقاط) قبل التحقق من جهوزية البيانات. */
-private const val SPLASH_MIN_STAGE2_MS = 450L
+private const val SPLASH_MIN_STAGE2_MS = 900L
 
 /**
  * حد أقصى إضافي (بعد الحد الأدنى) لانتظار بيانات الموسوعة الفعلية —
@@ -215,7 +213,7 @@ fun SplashScreen(
 
     LaunchedEffect(Unit) {
         stage = 1
-        delay(150)
+        delay(250)
         stage = 2
         delay(SPLASH_MIN_STAGE2_MS)
         if (!dataReadyState.value) {
@@ -325,9 +323,9 @@ fun SplashScreen(
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_splash_leaf),
+                                imageVector = Icons.Filled.Spa,
                                 contentDescription = null,
-                                modifier = Modifier.size(96.dp),
+                                modifier = Modifier.size(54.dp),
                                 tint = scheme.primary
                             )
                         }
