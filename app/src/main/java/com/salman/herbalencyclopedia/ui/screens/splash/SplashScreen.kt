@@ -59,11 +59,14 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.painterResource
+import com.salman.herbalencyclopedia.R
+import com.salman.herbalencyclopedia.ui.util.tr
 import com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed
 import kotlinx.coroutines.delay
 
 /** الحد الأدنى لعرض المرحلة الثانية (النص + النقاط) قبل التحقق من جهوزية البيانات. */
-private const val SPLASH_MIN_STAGE2_MS = 900L
+private const val SPLASH_MIN_STAGE2_MS = 450L
 
 /**
  * حد أقصى إضافي (بعد الحد الأدنى) لانتظار بيانات الموسوعة الفعلية —
@@ -75,7 +78,8 @@ private const val SPLASH_MAX_EXTRA_WAIT_MS = 3500L
 private const val SPLASH_AUTO_RETRY_MS = 6000L
 // سقف صلب لانتظار أول تشغيل: بعده ننتقل للرئيسية (المزامنة تكمل بالخلفية وتظهر
 // البيانات تلقائياً) بدل التعليق للأبد عند 100% أو "جارٍ الاتصال".
-private const val SPLASH_FIRST_RUN_MAX_WAIT_MS = 30_000L
+private const val SPLASH_FIRST_RUN_MAX_WAIT_MS = 120_000L
+private const val SPLASH_FIRST_RUN_STALL_MS = 25_000L
 private const val SPLASH_COMPLETE_HOLD_MS = 500L
 
 /**
@@ -211,7 +215,7 @@ fun SplashScreen(
 
     LaunchedEffect(Unit) {
         stage = 1
-        delay(250)
+        delay(150)
         stage = 2
         delay(SPLASH_MIN_STAGE2_MS)
         if (!dataReadyState.value) {
@@ -220,8 +224,16 @@ fun SplashScreen(
         val deadline = System.currentTimeMillis() + SPLASH_MAX_EXTRA_WAIT_MS
         val firstRunDeadline = System.currentTimeMillis() + SPLASH_FIRST_RUN_MAX_WAIT_MS
         var failedSince = 0L
+        var lastFraction = -1f
+        var lastProgressAt = System.currentTimeMillis()
         while (!dataReadyState.value) {
             val progress = progressState.value
+            val nowMs = System.currentTimeMillis()
+            if (progress.fraction != lastFraction) {
+                lastFraction = progress.fraction
+                lastProgressAt = nowMs
+            }
+            if (progress.firstRun && nowMs - lastProgressAt >= SPLASH_FIRST_RUN_STALL_MS) break
             if (!progress.firstRun && System.currentTimeMillis() >= deadline) break
             if (progress.firstRun && System.currentTimeMillis() >= firstRunDeadline) break
             if (progress.failed) {
@@ -313,9 +325,9 @@ fun SplashScreen(
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Filled.Spa,
+                                painter = painterResource(R.drawable.ic_splash_leaf),
                                 contentDescription = null,
-                                modifier = Modifier.size(54.dp),
+                                modifier = Modifier.size(96.dp),
                                 tint = scheme.primary
                             )
                         }
@@ -331,14 +343,14 @@ fun SplashScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "موسوعة الأعشاب",
+                        text = tr("موسوعة الأعشاب"),
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "دليلك الطبيعي للمعرفة بالأعشاب",
+                        text = tr("دليلك الطبيعي للمعرفة بالأعشاب"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = Color.White.copy(alpha = 0.85f)
                     )
@@ -378,7 +390,7 @@ fun SplashScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                text = "جاري تحميل البيانات...",
+                                text = tr("جاري تحميل البيانات..."),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f)
                             )
@@ -467,11 +479,11 @@ private fun FirstRunProgress(
         value
     } else -1f
     val status = when {
-        progress.failed -> "تعذّر تحميل البيانات"
-        animated < 0.15f -> "جاري الاتصال بالخادم..."
-        animated < 0.8f -> "جاري تحميل الأعشاب والتصنيفات..."
-        animated < 0.98f -> "جاري حفظ البيانات..."
-        else -> "اكتمل التحميل"
+        progress.failed -> tr("تعذّر تحميل البيانات")
+        animated < 0.15f -> tr("جاري الاتصال بالخادم...")
+        animated < 0.8f -> tr("جاري تحميل الأعشاب والتصنيفات...")
+        animated < 0.98f -> tr("جاري حفظ البيانات...")
+        else -> tr("اكتمل التحميل")
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(260.dp)) {
         Text(
@@ -519,7 +531,7 @@ private fun FirstRunProgress(
         if (progress.failed) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "تحقق من الإنترنت، وسنعيد المحاولة تلقائيًا",
+                text = tr("تحقق من الإنترنت، وسنعيد المحاولة تلقائيًا"),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.75f)
             )
@@ -529,7 +541,7 @@ private fun FirstRunProgress(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
             ) {
-                Text("إعادة المحاولة")
+                Text(tr("إعادة المحاولة"))
             }
         }
     }

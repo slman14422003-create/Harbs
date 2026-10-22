@@ -95,6 +95,7 @@ class PreferencesRepository(private val context: Context) {
         val CATALOG_CATEGORIES_JSON = stringPreferencesKey("catalog_categories_json")
         val CATALOG_BLENDS_JSON = stringPreferencesKey("catalog_blends_json")
         val CATALOG_LAST_SYNC_AT = longPreferencesKey("catalog_last_sync_at")
+        val CATALOG_VERSION = longPreferencesKey("catalog_version")
         // آخر رقم إصدار تحديث أظهر له التطبيق إشعار نظام بالفعل (راجع
         // AppViewModel.checkForUpdateSilently) — يمنع إعادة إظهار نفس إشعار
         // "تحديث متوفر" في كل مرة يُفتح فيها التطبيق طالما لم يصدر إصدار أحدث
@@ -189,6 +190,12 @@ class PreferencesRepository(private val context: Context) {
             val current = prefs[Keys.FAVORITES] ?: emptySet()
             prefs[Keys.FAVORITES] = if (herbId in current) current - herbId else current + herbId
         }
+    }
+
+    suspend fun getCatalogVersion(): Long? = context.dataStore.data.first()[Keys.CATALOG_VERSION]
+
+    suspend fun setCatalogVersion(version: Long) {
+        context.dataStore.edit { prefs -> prefs[Keys.CATALOG_VERSION] = version }
     }
 
     suspend fun setDarkMode(enabled: Boolean?) {

@@ -16,6 +16,16 @@ import com.salman.herbalencyclopedia.data.translate.TranslationRepository
  * المجانية) ويُخزَّن مؤقتاً على القرص بعد أول ترجمة — راجع [tr].
  */
 private val staticDictionary: Map<String, String> = mapOf(
+    "موسوعة الأعشاب" to "Herbal Encyclopedia",
+    "دليلك الطبيعي للمعرفة بالأعشاب" to "Your natural guide to herbal knowledge",
+    "جاري تحميل البيانات..." to "Loading data...",
+    "تعذّر تحميل البيانات" to "Couldn't load data",
+    "جاري الاتصال بالخادم..." to "Connecting to server...",
+    "جاري تحميل الأعشاب والتصنيفات..." to "Loading herbs and categories...",
+    "جاري حفظ البيانات..." to "Saving data...",
+    "اكتمل التحميل" to "Download complete",
+    "تحقق من الإنترنت، وسنعيد المحاولة تلقائيًا" to "Check your internet, we will retry automatically",
+    "إعادة المحاولة" to "Retry",
     // التنقل الرئيسي
     "الرئيسية" to "Home",
     "بحث" to "Search",

@@ -42,7 +42,7 @@ object ImageCompressor {
     // كان يُستغل جزئياً فقط. القيم الجديدة تعطي أولوية أعلى للجودة قبل
     // اللجوء لخفضها تدريجياً، مع البقاء ضمن هامش آمن (~750 كيلوبايت من
     // أصل 1 ميجابايت) لبقية حقول العشبة النصية.
-    private const val MAX_DATA_URL_BYTES = 750_000
+    private const val MAX_DATA_URL_BYTES = 150_000
     private const val INITIAL_MAX_DIMENSION = 1080
     private const val MIN_MAX_DIMENSION = 500
     private const val INITIAL_QUALITY = 92

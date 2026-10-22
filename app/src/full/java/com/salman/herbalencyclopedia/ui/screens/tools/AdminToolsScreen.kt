@@ -37,6 +37,7 @@ import com.salman.herbalencyclopedia.ui.util.tr
 fun AdminToolsScreen(
     categories: List<Category>,
     herbs: List<Herb>,
+    blends: List<com.salman.herbalencyclopedia.data.model.Blend> = emptyList(),
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onAddCategory: (String, (Boolean, String?) -> Unit) -> Unit,
@@ -47,6 +48,7 @@ fun AdminToolsScreen(
     onTestConnection: ((Boolean, String?) -> Unit) -> Unit,
     onClearFavorites: () -> Unit,
     onRestoreBackup: (String, (Boolean, String?) -> Unit) -> Unit,
+    onMigrateImages: ((Boolean, String?) -> Unit) -> Unit = {},
     onUpdateSettingsClick: () -> Unit,
     // ── إعدادات "سيمو المساعد" (HerbAssistant) — تُمرَّر حيّة من
     // DataStore عبر HerbalNavGraph، وتُعدَّل هنا مباشرة كـ "أدوات مطور" ──
@@ -200,7 +202,8 @@ fun AdminToolsScreen(
             item { Text(tr("الصيانة والمزامنة"), style = MaterialTheme.typography.titleLarge) }
             item { AdminButton(Icons.Filled.Sync, "تحديث البيانات", "جلب أحدث نسخة من Firestore", { onRefresh(); notify(true, msgDataRefreshing) }) }
             item { AdminButton(Icons.Filled.NetworkCheck, "اختبار الاتصال", "التحقق من الوصول إلى البيانات", { onTestConnection { ok, msg -> notify(ok, msg) } }) }
-            item { AdminButton(Icons.Filled.Backup, "نسخة احتياطية", "مشاركة JSON تشمل الأعشاب والتصنيفات", { shareFile(context, "harbs-backup.json", "application/json", backupJson(categories, herbs), strBackupTitle) }) }
+            item { AdminButton(Icons.Filled.Backup, "نسخة احتياطية", "مشاركة JSON تشمل الأعشاب والتصنيفات", { shareFile(context, "harbs-backup.json", "application/json", backupJson(categories, herbs, blends), strBackupTitle) }) }
+            item { AdminButton(Icons.Filled.Sync, "نقل الصور إلى الرفع الخارجي", "نقل الصور المضمّنة داخل Firestore إلى GitHub لتخفيف المزامنة", { notify(true, "…"); onMigrateImages { ok, msg -> notify(ok, msg ?: "") } }) }
             item { AdminButton(Icons.Filled.Restore, "استعادة نسخة", "استيراد JSON إلى Firestore", { restoreLauncher.launch(arrayOf("application/json", "text/plain")) }) }
             item { AdminButton(Icons.Filled.TableChart, "تصدير CSV", "تصدير جميع الأعشاب كملف نصي CSV", { shareFile(context, "herbs.csv", "text/csv", csvText(herbs), "herbs.csv") }) }
             item { AdminButton(Icons.Filled.Share, "مشاركة التطبيق", "فتح مشاركة النظام", { shareApp(context, strAppShareText, strShareChooserTitle) }) }
@@ -1262,10 +1265,24 @@ private fun AiOnlineDevTools(
     }
 }
 
-private fun backupJson(categories: List<Category>, herbs: List<Herb>): String {
+private fun backupJson(categories: List<Category>, herbs: List<Herb>, blends: List<com.salman.herbalencyclopedia.data.model.Blend>): String {
     val root = org.json.JSONObject()
     root.put("categories", org.json.JSONArray().apply { categories.forEach { put(org.json.JSONObject().apply { put("id",it.id); put("name",it.name); put("icon",it.icon ?: "") }) } })
     root.put("herbs", org.json.JSONArray().apply { herbs.forEach { put(org.json.JSONObject().apply { put("id",it.id); put("name",it.name); put("categoryId",it.categoryId ?: ""); put("benefits",it.benefits); put("warnings",it.warnings); put("harms",it.harms); put("usage",it.usage); put("notes",it.notes); put("imageUrl",it.imageUrl ?: "") }) } })
+    root.put("blends", org.json.JSONArray().apply {
+        blends.forEach {
+            put(org.json.JSONObject().apply {
+                put("id", it.id)
+                put("name", it.name)
+                put("herbIds", org.json.JSONArray(it.herbIds))
+                put("benefits", it.benefits)
+                put("usage", it.usage)
+                put("warnings", it.warnings)
+                put("notes", it.notes)
+                put("imageUrl", it.imageUrl ?: "")
+            })
+        }
+    })
     return root.toString(2)
 }
 private fun csvText(herbs: List<Herb>): String {

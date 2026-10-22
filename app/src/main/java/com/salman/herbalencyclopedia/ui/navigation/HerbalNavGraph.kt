@@ -284,7 +284,10 @@ fun HerbalNavGraph(
                         ) { it / 6 }
                 }
             ) {
-                composable(Screen.Splash.route) {
+                composable(Screen.Splash.route, exitTransition = {
+                    if (!smoothMotionAllowed) androidx.compose.animation.ExitTransition.None
+                    else androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                }) {
                     val syncProgress by appViewModel.syncProgress.collectAsState()
                     SplashScreen(
                         isDataReady = !uiState.isLoading,
@@ -299,7 +302,15 @@ fun HerbalNavGraph(
                         }
                     )
                 }
-                composable(Screen.Welcome.route) {
+                composable(Screen.Welcome.route, enterTransition = {
+                    if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None
+                    else if (initialState.destination.route == Screen.Splash.route)
+                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                    else androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth()) +
+                        androidx.compose.animation.slideInHorizontally(
+                            com.salman.herbalencyclopedia.ui.theme.AppMotion.silky()
+                        ) { it / 6 }
+                }) {
                     WelcomeScreen(
                         currentLanguage = appLanguage,
                         onLanguageChange = { language -> scope.launch { preferencesRepository.setAppLanguage(language) } },
@@ -314,7 +325,15 @@ fun HerbalNavGraph(
                         }
                     )
                 }
-                composable(Screen.Home.route) { HomeScreen(uiState.categories, uiState.herbs, uiState.isLoading, uiState.error, appViewModel.isAdmin, appViewModel::refresh, { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id,c.name)) }, { navController.navigate(Screen.Search.route) }, { navController.navigate(Screen.Favorites.route) }, { navController.navigate(Screen.Settings.route) }, { navController.navigate(Screen.Admin.route) }, { navController.navigate(Screen.SemoAssistant.route) }, { navController.navigate(Screen.Blends.route) }, { navController.navigate(Screen.Support.route) }) }
+                composable(Screen.Home.route, enterTransition = {
+                    if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None
+                    else if (initialState.destination.route == Screen.Splash.route)
+                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                    else androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth()) +
+                        androidx.compose.animation.slideInHorizontally(
+                            com.salman.herbalencyclopedia.ui.theme.AppMotion.silky()
+                        ) { it / 6 }
+                }) { HomeScreen(uiState.categories, uiState.herbs, uiState.isLoading, uiState.error, appViewModel.isAdmin, appViewModel::refresh, { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id,c.name)) }, { navController.navigate(Screen.Search.route) }, { navController.navigate(Screen.Favorites.route) }, { navController.navigate(Screen.Settings.route) }, { navController.navigate(Screen.Admin.route) }, { navController.navigate(Screen.SemoAssistant.route) }, { navController.navigate(Screen.Blends.route) }, { navController.navigate(Screen.Support.route) }) }
                 composable(Screen.AllHerbs.route) { var autoRefreshTried by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }; LaunchedEffect(uiState.isLoading, uiState.herbs.isEmpty()) { if (!autoRefreshTried && uiState.herbs.isEmpty() && !uiState.isLoading) { autoRefreshTried = true; appViewModel.refresh() } }; AllHerbsScreen(uiState.herbs, favoriteIds, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, uiState.isLoading, appViewModel::refresh, isLoading = uiState.isLoading) }
                 composable(Screen.Favorites.route) { FavoritesScreen(uiState.herbs.filter { it.id in favoriteIds }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) }
                 composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, updateState, downloadState, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { ctx -> appViewModel.checkForUpdate(ctx) }, { ctx, info -> appViewModel.downloadUpdate(ctx, info) }, { ctx -> appViewModel.installUpdate(ctx) }, { ctx -> appViewModel.cancelDownload(ctx) }) }
@@ -415,6 +434,8 @@ fun HerbalNavGraph(
                     if (appViewModel.isAdmin) AdminToolsScreen(
                         categories = uiState.categories,
                         herbs = uiState.herbs,
+                        blends = uiState.blends,
+                        onMigrateImages = { cb -> appViewModel.migrateInlineImages(cb) },
                         onBack = { navController.popBackStack() },
                         onRefresh = appViewModel::refresh,
                         onAddCategory = { n, cb -> appViewModel.addCategory(n, cb) },

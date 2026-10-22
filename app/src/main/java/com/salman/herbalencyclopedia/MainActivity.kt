@@ -37,7 +37,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.salman.herbalencyclopedia.data.repository.PreferencesRepository
 import com.salman.herbalencyclopedia.data.update.UpdateNotifier
 import com.salman.herbalencyclopedia.ui.AppViewModel
@@ -68,6 +72,9 @@ class MainActivity : ComponentActivity() {
     // رسم الواجهة به فوراً حتى لو Activity نفسه لم يُعَد إنشاؤه.
     private val pendingDeepLink = mutableStateOf<String?>(null)
 
+    @Volatile
+    private var prefsReady = false
+
     // يُستدعى قبل onCreate وقبل أي Compose/ViewModel: يغلّف الـ Context
     // بلغة المستخدم المحفوظة (عربي/إنجليزي) حتى تتبع كل موارد Android
     // (بما فيها اتجاه RTL/LTR الافتراضي وأي مورد @string لاحق) تلك اللغة
@@ -90,7 +97,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val systemSplash = installSplashScreen()
+        systemSplash.setKeepOnScreenCondition { !prefsReady }
+        systemSplash.setOnExitAnimationListener { provider ->
+            provider.view.animate()
+                .alpha(0f)
+                .setDuration(220L)
+                .withEndAction { provider.remove() }
+                .start()
+        }
         super.onCreate(savedInstanceState)
         // ═══ طلب المستخدم: منع لقطة الشاشة والتسجيل — نسخة public فقط ═══
         // سابقاً كان FLAG_SECURE يُفعَّل فقط أثناء شاشات الإدارة (المسارات
@@ -121,6 +136,11 @@ class MainActivity : ComponentActivity() {
         pendingDeepLink.value = intent?.getStringExtra(UpdateNotifier.EXTRA_OPEN_SCREEN)
 
         val container = (application as HerbalApp).container
+
+        lifecycleScope.launch {
+            withTimeoutOrNull(1200L) { runCatching { container.preferencesRepository.darkMode.first() } }
+            prefsReady = true
+        }
 
         setContent {
             val appViewModel: AppViewModel = viewModel(factory = AppViewModelFactory(container))

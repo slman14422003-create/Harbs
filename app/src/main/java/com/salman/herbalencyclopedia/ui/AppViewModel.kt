@@ -46,6 +46,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.tasks.await
+import com.salman.herbalencyclopedia.data.image.GithubImageUploader
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,6 +89,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
         /** المهلة بين محاولات المزامنة الداخلية المتتالية - راجع [syncCatalogFromServer]. */
         private const val CATALOG_SYNC_RETRY_DELAY_MS = 1_500L
+        private const val CATALOG_FORCE_REFRESH_MS = 7L * 24 * 60 * 60 * 1000
+        private const val VERSION_CHECK_TIMEOUT_MS = 8_000L
         private const val CATALOG_CACHE_SAVE_DELAY_MS = 1_500L
         private const val SYNC_START_FRACTION = 0.03f
         private const val SYNC_WEIGHT_CATEGORIES = 0.15f
@@ -492,7 +496,12 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 _syncProgress.value = SyncProgress(fraction = SYNC_START_FRACTION, firstRun = true)
             }
             syncJob = coroutineContext[Job]
-            syncCatalogFromServer(showLoading = cached == null, fromServer = cached == null)
+            syncCatalogFromServer(
+                showLoading = cached == null,
+                fromServer = cached == null,
+                skipIfUnchanged = cached != null,
+                cachedSyncAt = cached?.lastSyncAt ?: 0L
+            )
         }
 
         // المزامنة الحيّة (لحظية عبر الأجهزة) تبقى فقط أثناء جلسة الأدمن، لأنه
@@ -565,12 +574,31 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Boolean = false) {
+private suspend fun syncCatalogFromServer(
+        showLoading: Boolean,
+        fromServer: Boolean = false,
+        skipIfUnchanged: Boolean = false,
+        cachedSyncAt: Long = 0L
+    ) {
         if (showLoading) _uiState.value = _uiState.value.copy(isLoading = true, error = null)
         _syncProgress.value = _syncProgress.value.copy(
             fraction = maxOf(_syncProgress.value.fraction, SYNC_START_FRACTION),
             failed = false
         )
+
+        herbsProgressApplied = 0f
+        val remoteVersion: Long? = withTimeoutOrNull(VERSION_CHECK_TIMEOUT_MS) {
+            runCatching { container.herbRepository.fetchCatalogVersion() }.getOrNull()
+        }
+        if (skipIfUnchanged && remoteVersion != null) {
+            val localVersion = runCatching { container.preferencesRepository.getCatalogVersion() }.getOrNull()
+            val fresh = System.currentTimeMillis() - cachedSyncAt < CATALOG_FORCE_REFRESH_MS
+            if (localVersion != null && localVersion == remoteVersion && fresh) {
+                _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
+                _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+                return
+            }
+        }
 
         var categories: List<Category>? = null
         var herbs: List<Herb>? = null
@@ -592,14 +620,14 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
                     Unit
                 }
                 if (herbs == null) jobs += async {
-                    fetchPart { container.herbRepository.fetchHerbs(useServer) }
+                    fetchPart { container.herbRepository.fetchHerbsPaged(useServer) { loaded, total -> advanceHerbsProgress(loaded, total) } }
                         .onSuccess { list ->
                             // قائمة فارغة من الكاش بلا أي بيانات محلية ليست نجاحاً حقيقياً.
                             if (list.isEmpty() && !useServer && !hadLocalHerbs) {
                                 lastError = IllegalStateException("empty catalog from cache")
                             } else {
                                 herbs = list
-                                advanceProgress(SYNC_WEIGHT_HERBS)
+                                finishHerbsProgress()
                             }
                         }
                         .onFailure { lastError = it }
@@ -632,10 +660,12 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
             if (finalHerbs.isNotEmpty()) {
                 runCatching {
                     container.preferencesRepository.saveCatalogCache(finalHerbs, finalCategories, finalBlends)
+                    if (remoteVersion != null) container.preferencesRepository.setCatalogVersion(remoteVersion)
                 }
             }
             _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
             _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+            if (blends == null) scheduleBlendsRetry()
             return
         }
 
@@ -652,6 +682,90 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
     private suspend fun <T> fetchPart(block: suspend () -> T): Result<T> {
         val result = withTimeoutOrNull(CATALOG_SYNC_TIMEOUT_MS) { runCatching { block() } }
         return result ?: Result.failure(java.util.concurrent.TimeoutException())
+    }
+
+    private var herbsProgressApplied = 0f
+
+    private fun advanceHerbsProgress(loaded: Int, total: Int) {
+        val ratio = if (total > 0) {
+            (loaded.toFloat() / total).coerceIn(0f, 1f)
+        } else {
+            (1f - 1f / (1f + loaded / 40f)).coerceIn(0f, 0.9f)
+        }
+        val target = SYNC_WEIGHT_HERBS * ratio
+        val delta = target - herbsProgressApplied
+        if (delta > 0f) {
+            herbsProgressApplied = target
+            advanceProgress(delta)
+        }
+    }
+
+    private fun finishHerbsProgress() {
+        val delta = SYNC_WEIGHT_HERBS - herbsProgressApplied
+        if (delta > 0f) {
+            herbsProgressApplied = SYNC_WEIGHT_HERBS
+            advanceProgress(delta)
+        }
+    }
+
+    private var blendsRetryJob: Job? = null
+
+    private fun scheduleBlendsRetry() {
+        if (blendsRetryJob?.isActive == true) return
+        blendsRetryJob = viewModelScope.launch {
+            for (waitMs in longArrayOf(5_000L, 15_000L, 45_000L)) {
+                delay(waitMs)
+                val result = fetchPart { container.herbRepository.fetchBlends(true) }
+                val list = result.getOrNull()
+                if (list != null) {
+                    _rawBlends.value = list
+                    scheduleCatalogCacheSave()
+                    return@launch
+                }
+                val error = result.exceptionOrNull()
+                if (error != null && !HerbRepository.isTransientError(error)) return@launch
+            }
+        }
+    }
+
+    fun migrateInlineImages(onResult: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            val outcome = runCatching {
+                val token = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                    ?.getIdToken(false)?.await()?.token
+                    ?: error("not signed in")
+                val targets = _rawHerbs.value
+                    .filter { it.imageUrl?.startsWith("data:image") == true }
+                    .map { Triple("herbs", it.id, it.imageUrl.orEmpty()) } +
+                    _rawBlends.value
+                        .filter { it.imageUrl?.startsWith("data:image") == true }
+                        .map { Triple("blends", it.id, it.imageUrl.orEmpty()) }
+                var moved = 0
+                var failed = 0
+                for ((collection, id, dataUrl) in targets) {
+                    val bytes = withContext(Dispatchers.Default) {
+                        runCatching {
+                            android.util.Base64.decode(dataUrl.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                        }.getOrNull()
+                    }
+                    val url = bytes?.let { GithubImageUploader.upload(it, token) }
+                    if (url != null) {
+                        runCatching { container.herbRepository.setImageUrl(collection, id, url) }
+                            .onSuccess { moved++ }
+                            .onFailure { failed++ }
+                    } else {
+                        failed++
+                    }
+                }
+                if (moved > 0) container.herbRepository.bumpCatalogVersion()
+                Triple(targets.size, moved, failed)
+            }
+            outcome
+                .onSuccess { (total, moved, failed) ->
+                    onResult(failed == 0, "$moved / $total" + if (failed > 0) " ($failed failed)" else "")
+                }
+                .onFailure { onResult(false, HerbRepository.describeError(it)) }
+        }
     }
 
     private fun advanceProgress(weight: Float) {
@@ -684,6 +798,7 @@ private suspend fun syncCatalogFromServer(showLoading: Boolean, fromServer: Bool
 
     private fun startAdminLiveSync() {
         if (adminSyncJob?.isActive == true) return
+        viewModelScope.launch { runCatching { container.herbRepository.ensureVersionDoc() } }
         adminSyncJob = viewModelScope.launch {
             combine(
                 container.herbRepository.observeCategories(),
