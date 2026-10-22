@@ -289,6 +289,19 @@ jobs:
           files: ${{ steps.outputs.outputs.apk_paths }}
           fail_on_unmatched_files: true
 
+      - name: Publish public APK to the public releases repo
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with:
+          repository: slman14422003-create/Harbs-releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: v${{ steps.appver.outputs.version_name }}
+          name: الإصدار ${{ steps.appver.outputs.version_name }}
+          body: |
+            موسوعة الأعشاب الطبية — الإصدار ${{ steps.appver.outputs.version_name }}
+          files: ${{ steps.outputs.outputs.apk_paths }}
+          fail_on_unmatched_files: true
+
       - name: Add App Bundle to GitHub Release
         if: ${{ steps.outputs.outputs.aab_paths != '' }}
         uses: softprops/action-gh-release@v3
