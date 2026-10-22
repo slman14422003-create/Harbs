@@ -283,7 +283,8 @@ private fun QuickAction(
     modifier: Modifier,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    highlighted: Boolean = false
 ) {
     // نفس نابض الضغط الموحّد المستخدم بأزرار الزجاج (GlassButton) — تصغير
     // خفيف فوري عند الضغط ثم عودة نابضة، بتكلفة منخفضة جداً (قيمة واحدة

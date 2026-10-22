@@ -569,6 +569,7 @@ private fun SwitchRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FontScaleRow(fontScale: Int, onFontScaleChange: (Int) -> Unit) {
     Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
