@@ -329,6 +329,66 @@ object OnlineAssistant {
         }
     }
 
+    // ═══ فهم السؤال قبل البحث (لا يجيب، فقط يفسّر) ═══
+
+    /** [rewritten] السؤال بفصحى مبسّطة، [herbs] أسماء من الموسوعة حرفياً يقصدها السؤال، [intent] نيّته. */
+    data class Understanding(val rewritten: String, val herbs: List<String>, val intent: String)
+
+    /**
+     * يحوّل سؤالاً عامياً/بأخطاء إملائية/باسم بديل إلى صيغة قياسية وأسماء أعشاب دقيقة من الموسوعة.
+     * لا يُنتج أي معلومة طبية: الجواب النهائي يبقى دائماً من نصوص الموسوعة محلياً.
+     * null = فشل الاتصال أو رد غير مفهوم (يكمل المسار العادي).
+     */
+    suspend fun understandQuestion(question: String, knownNames: List<String>): Understanding? = withContext(Dispatchers.IO) {
+        if (question.isBlank()) return@withContext null
+        val raw = try {
+            postBody(buildUnderstandBody(question, knownNames))
+        } catch (e: Exception) {
+            return@withContext null
+        }
+        val text = extractReplyText(raw) ?: return@withContext null
+        val json = parseJsonObject(text) ?: return@withContext null
+        Understanding(
+            rewritten = json.optString("rewritten").trim(),
+            herbs = jsonStrings(json, "herbs").take(3),
+            intent = json.optString("intent").trim().lowercase()
+        )
+    }
+
+    private fun buildUnderstandBody(question: String, knownNames: List<String>): JSONObject {
+        val prompt = buildString {
+            append(
+                "أنت مفسّر أسئلة لتطبيق موسوعة أعشاب عربية. مهمتك الوحيدة فهم قصد المستخدم " +
+                    "(لهجة عامية، أخطاء إملائية، أسماء بديلة) وليس الإجابة عنه إطلاقاً.\n" +
+                    "أعد JSON فقط بلا أي نص آخر: {\"rewritten\": \"السؤال بفصحى مبسّطة واضحة\", " +
+                    "\"herbs\": [\"أسماء أعشاب من القائمة أدناه فقط، منسوخة حرفياً، إن كان السؤال يقصدها\"], " +
+                    "\"intent\": \"benefit|usage|warning|harm|compare|suggest|other\"}\n" +
+                    "القواعد: لا تضف في herbs أي اسم غير موجود في القائمة حرفياً (إن لم تجد فاجعلها []). " +
+                    "لا تُجب عن السؤال ولا تضف معلومات. حافظ على المعنى بلا زيادة أو نقص.\n"
+            )
+            if (knownNames.isNotEmpty()) {
+                append("\nأسماء الأعشاب في الموسوعة:\n")
+                append(knownNames.take(500).joinToString(" | "))
+            }
+        }
+        return JSONObject().apply {
+            put("system_instruction", JSONObject().apply {
+                put("parts", JSONArray().apply { put(JSONObject().apply { put("text", prompt) }) })
+            })
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().apply { put(JSONObject().apply { put("text", question) }) })
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.0)
+                put("maxOutputTokens", 2048)
+                put("responseMimeType", "application/json")
+            })
+        }
+    }
+
     // ═══ بحث الإنترنت عن عشبة غير موجودة في الموسوعة (تعليم سيمو الأوفلاين) ═══
 
     sealed class WebLookup {

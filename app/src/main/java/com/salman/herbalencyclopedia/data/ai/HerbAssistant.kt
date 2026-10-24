@@ -2381,6 +2381,56 @@ object HerbAssistant {
      *   ([coreWordsOf]) بعتبة شبه منعدمة — آخر محاولة ممكنة قبل الاعتراف
      *   الصريح بعدم توفّر إجابة (عبر [fallbackHelp]).
      */
+    // ═══ جسور لـ[SemanticIndex] ═══
+    /** كل نقاط عشبة (حقل → نص) كما يفهرسها البحث الحر. */
+    fun searchPoints(herb: Herb): List<Pair<String, String>> =
+        searchableFields.flatMap { (label, getter) -> splitPoints(getter(herb)).map { label to it } }
+
+    /** كلمات النص المُطبَّعة بلا "ال" (نفس تحليل الموسوعة). */
+    fun searchWords(text: String): List<String> =
+        tokensOf(normalize(text)).map { ArabicLexicon.stripAl(it) }.filter { it.length >= 2 }
+
+    /** كلمات النص بعد توسيعها بالجذور والمرادفات (للمطابقة المعنوية). */
+    fun expandedWords(text: String): Set<String> = richWordsOf(text)
+
+    private const val SEMANTIC_MIN = 0.30
+    private const val SEMANTIC_SCALE = 0.8
+
+    // ═══ تدقيق الرد قبل عرضه ═══
+    private val safetyContextWords = listOf(
+        "حامل", "حمل", "رضاعة", "مرضع", "طفل", "اطفال", "رضيع", "ضغط", "سكر", "سكري",
+        "قلب", "كلى", "كلية", "كبد", "دواء", "ادوية", "مميع", "جراحة", "عملية", "حساسية", "صرع"
+    )
+    private val disclaimerMarkers = listOf("استشر", "الطبيب", "طبيب", "مختص", "صيدلي")
+
+    /**
+     * طبقة تدقيق أخيرة على أي رد قبل عرضه: إن كان السؤال يمسّ فئة حساسة طبياً (حمل، أطفال،
+     * أمراض مزمنة، أدوية...) ولا يتضمن الرد أي تنبيه لاستشارة مختص، يُلحَق تنبيه ثابت.
+     * لا تمسّ الردود الفورية (تحية/حالة مدرَّبة/أزمة) ولا ردود "لم أجد" والتوضيح.
+     */
+    fun verifyReply(question: String, reply: AssistantReply): AssistantReply {
+        val text = reply.text
+        if (text.length < 60 || text.contains("لم أجد") || text.contains("لست متأكد")) return reply
+        if (hasTrainedMatch(question) || isSafetyCritical(question)) return reply
+        val qTokens = tokensOf(normalize(question)).map { ArabicLexicon.stripAl(it) }.toSet()
+        val sensitive = safetyContextWords.any { qTokens.contains(ArabicLexicon.stripAl(normalize(it))) }
+        if (!sensitive) return reply
+        val normText = normalize(text)
+        if (disclaimerMarkers.any { normText.contains(normalize(it)) }) return reply
+        return AssistantReply(
+            text + "\n\n⚕️ تنبيه: هذه معلومات عامة من الموسوعة وليست بديلاً عن استشارة الطبيب، " +
+                "خصوصاً مع الحمل أو الأمراض المزمنة أو تناول أدوية.",
+            reply.learnable
+        )
+    }
+
+    private fun clarifyAnswer(candidates: List<Herb>): String {
+        val names = candidates.take(3).joinToString(" أو ") { it.name }
+        return "لست متأكداً أن ما وجدته يجيب سؤالك بدقة" +
+            (if (names.isNotBlank()) "، وأقرب ما وجدته: $names. هل تقصد إحداها؟" else ".") +
+            " جرّب ذكر اسم العشبة، أو اسأل بصياغة أوضح (فوائد/استخدام/تحذيرات)."
+    }
+
     // ═══ أدوات البحث الذكي المحلي-أولاً (تستعملها SemoAssistantScreen) ═══
 
     /** هل يطابق السؤال حالة مدرَّبة (يدوية أو ذاتية)؟ يستعمله المسار الأونلاين لتفادي الاتصال بلا داعٍ. */
@@ -2400,7 +2450,11 @@ object HerbAssistant {
         if (qWords.isEmpty()) return 0.0
         val hits = gatherCandidates(qWords, herbs, index, AiConfig.searchThreshold)
         val blendHits = gatherBlendCandidates(qWords, blends, index, AiConfig.searchThreshold)
-        return maxOf(hits.maxOfOrNull { it.score } ?: 0.0, blendHits.maxOfOrNull { it.score } ?: 0.0)
+        val lexical = maxOf(hits.maxOfOrNull { it.score } ?: 0.0, blendHits.maxOfOrNull { it.score } ?: 0.0)
+        val semantic = if (herbs.size > 3)
+            (SemanticIndex.rank(question, herbs, limit = 1).firstOrNull()?.score ?: 0.0).let { if (it >= SEMANTIC_MIN) it * SEMANTIC_SCALE else 0.0 }
+        else 0.0
+        return maxOf(lexical, semantic)
     }
 
     fun isLocalAnswerStrong(strength: Double): Boolean = strength >= AiConfig.searchThreshold * 2.2
@@ -2463,6 +2517,20 @@ object HerbAssistant {
             triedHarder = true
         }
 
+        // المحاولة ٤ — تشابه المعنى التقريبي ([SemanticIndex]): يلتقط الأخطاء الإملائية واللهجات
+        // والمرادفات التي فاتت المطابقة الحرفية، ويُدمَج مع نتائجها دون أن يطغى عليها.
+        if (herbs.size > 3) {
+            val hadLexical = hits.isNotEmpty()
+            val extra = SemanticIndex.rank(question, herbs, limit = 12)
+                .filter { it.score >= SEMANTIC_MIN }
+                .map { SearchHit(it.herb, it.field, it.text, it.score * SEMANTIC_SCALE) }
+            if (extra.isNotEmpty()) {
+                val seen = hits.map { it.herb.id to it.text }.toHashSet()
+                hits = hits + extra.filter { (it.herb.id to it.text) !in seen }
+                if (!hadLexical) triedHarder = true
+            }
+        }
+
         // بعد كل هذه المحاولات: لا شيء فعلاً — الآن فقط يُقرّ سيمو بذلك.
         if (hits.isEmpty() && blendHits.isEmpty()) return fallbackHelp(herbs, question) to false
 
@@ -2478,6 +2546,18 @@ object HerbAssistant {
             blendHits.maxOfOrNull { it.score } ?: 0.0
         )
         val lowConfidence = topScore < AiConfig.searchThreshold * 2.2
+
+        // تدقيق قبل الرد: ثقة منخفضة ولا كلمة جوهرية من السؤال تظهر في أي نص سيُعرض ⇒ الأرجح
+        // أنها مطابقة عرضية. نسأل المستخدم "هل تقصد؟" بدل أن نعرض نقاطاً قد تضلّله.
+        if (lowConfidence && herbs.size > 3 && organizedBlends.isEmpty()) {
+            val core = coreWordsOf(qWords, index, take = 3)
+            if (core.isNotEmpty()) {
+                val shown = organized.values.flatten().joinToString(" ") { it.text } + " " +
+                    organized.keys.joinToString(" ") { it.name }
+                val shownWords = richWordsOf(shown)
+                if (core.none { it in shownWords }) return clarifyAnswer(organized.keys.toList()) to false
+            }
+        }
 
         return composeAnswer(organized, organizedBlends, triedHarder, lowConfidence) to true
     }

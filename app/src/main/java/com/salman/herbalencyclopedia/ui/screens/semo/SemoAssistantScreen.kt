@@ -247,10 +247,42 @@ fun SemoAssistantScreen(
             }
 
             var answeredFromWeb = false
+            var understoodLocally = false
             if (shouldSearchWeb && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
                 withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
             ) {
                 val known = allHerbs.map { it.name }
+
+                // الخطوة ٢ — فهم السؤال أولاً: تحويل العامية/الأخطاء/الأسماء البديلة إلى أسماء دقيقة
+                // من الموسوعة وصياغة قياسية، ثم الجواب دائماً من نصوص الموسوعة محلياً.
+                val understood = withContext(Dispatchers.IO) { OnlineAssistant.understandQuestion(question, known) }
+                if (understood != null) {
+                    val matchedHerbs = understood.herbs.mapNotNull { m ->
+                        val s = m.trim()
+                        allHerbs.firstOrNull { it.name.trim().equals(s, ignoreCase = true) }
+                            ?: s.takeIf { it.length >= 3 }?.let { part -> allHerbs.firstOrNull { it.name.contains(part, ignoreCase = true) } }
+                    }.distinctBy { it.id }.take(3)
+                    val rewritten = understood.rewritten.ifBlank { question }
+                    if (matchedHerbs.isNotEmpty()) {
+                        focusHerbs = matchedHerbs
+                        reply = withContext(Dispatchers.Default) {
+                            HerbAssistant.answerDetailed(rewritten, matchedHerbs, matchedHerbs.size > 1, emptyList())
+                        }
+                        understoodLocally = true
+                    } else if (weakLocal && rewritten != question) {
+                        val strength = withContext(Dispatchers.Default) {
+                            HerbAssistant.localSearchStrength(rewritten, allHerbs, blends)
+                        }
+                        if (HerbAssistant.isLocalAnswerStrong(strength)) {
+                            reply = withContext(Dispatchers.Default) {
+                                HerbAssistant.answerDetailed(rewritten, allHerbs, false, blends)
+                            }
+                            understoodLocally = true
+                        }
+                    }
+                }
+
+              if (!understoodLocally) {
                 val lookup = withContext(Dispatchers.IO) { OnlineAssistant.lookupHerb(question, known) }
                 when (lookup) {
                     is OnlineAssistant.WebLookup.Found -> {
@@ -308,10 +340,14 @@ fun SemoAssistantScreen(
                     }
                     null -> Unit // فشل الاتصال: يبقى الجواب المحلي بلا أي رسالة خطأ.
                 }
+              }
             }
 
             // سؤال لم نجد له جواباً لا محلياً ولا عبر الإنترنت: يُسجَّل للمطوّر ليعرف ما ينقص الموسوعة.
-            if (weakLocal && !answeredFromWeb) onUnanswered(question)
+            // الخطوة ٣ — تدقيق أخير على أي رد (تنبيه طبي للحالات الحساسة) قبل عرضه.
+            reply = withContext(Dispatchers.Default) { HerbAssistant.verifyReply(question, reply) }
+
+            if (weakLocal && !answeredFromWeb && !understoodLocally) onUnanswered(question)
 
             messages = if (thinkingMessageId != null) {
                 messages.map { msg ->
