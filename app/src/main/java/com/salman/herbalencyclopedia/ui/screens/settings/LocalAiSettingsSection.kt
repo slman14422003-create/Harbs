@@ -66,16 +66,17 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
             if (reason != null) {
                 Text(tr(reason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            Row(
-                modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LocalLlmModels.all.forEach { m ->
-                    FilterChip(
-                        selected = m.id == status.modelId,
-                        onClick = { LocalLlmManager.selectModel(m.id) },
-                        label = { Text(m.label) }
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LocalLlmModels.all.chunked(2).forEach { rowModels ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowModels.forEach { m ->
+                            FilterChip(
+                                selected = m.id == status.modelId,
+                                onClick = { LocalLlmManager.selectModel(m.id) },
+                                label = { Text(m.label) }
+                            )
+                        }
+                    }
                 }
             }
             Text(

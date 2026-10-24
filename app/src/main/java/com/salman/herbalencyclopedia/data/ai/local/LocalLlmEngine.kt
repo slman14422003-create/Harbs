@@ -8,7 +8,9 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 
 interface LocalLlmEngine {
     val isLoaded: Boolean
@@ -75,7 +77,7 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
                 emit(message.toString())
             }
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     override fun release() {
         synchronized(lock) {

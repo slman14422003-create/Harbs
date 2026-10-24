@@ -225,299 +225,47 @@ fun SemoAssistantScreen(
             // ٢) فقط إن لم تُوجد العشبة محلياً (أو كان التطابق المحلي ضعيفاً) والاتصال متاح،
             //    يبحث Gemini في الإنترنت، فتُحفَظ العشبة في "semo_web_herbs" وتصير متاحة أوفلاين.
             // ٣) لا يُحفَظ أي جواب من Gemini كحالة مدرَّبة ذاتياً بعد الآن (كان يلوّث الموسوعة المشتركة).
-            val effectiveQuestion = withContext(Dispatchers.Default) {
-                question
-            }
-
-            val mentioned = if (attached.isEmpty()) {
-                withContext(Dispatchers.Default) { HerbAssistant.relevantHerbs(effectiveQuestion, allHerbs) }
-            } else emptyList()
-            val hasExplicitHerb = attached.isNotEmpty() || mentioned.isNotEmpty()
-
-            // سؤال متابعة قصير دون ذكر العشبة ("طيب شو أضرارها؟") يعيد استخدام آخر عشبة تحدّثنا عنها.
-            val useFollowUp = showThinkingBubble && !hasExplicitHerb && focusHerbs.isNotEmpty() &&
-                withContext(Dispatchers.Default) { HerbAssistant.isFollowUpQuestion(effectiveQuestion) }
-
-            val contextHerbs: List<Herb>
-            val contextBlends: List<Blend>
-            val allowCompare: Boolean
-            when {
-                attached.isNotEmpty() -> { contextHerbs = attached; contextBlends = emptyList(); allowCompare = true }
-                mentioned.isNotEmpty() -> { contextHerbs = mentioned; contextBlends = emptyList(); allowCompare = true }
-                useFollowUp -> { contextHerbs = focusHerbs; contextBlends = emptyList(); allowCompare = true }
-                else -> { contextHerbs = allHerbs; contextBlends = blends; allowCompare = false }
-            }
-
-            if (showThinkingBubble) {
-                focusHerbs = when {
-                    hasExplicitHerb -> contextHerbs
-                    useFollowUp -> focusHerbs
-                    else -> emptyList()
-                }
-            }
-
-            var groundQuestion = effectiveQuestion
-            var groundRestrict: List<Herb>? =
-                if (attached.isNotEmpty() || mentioned.isNotEmpty() || useFollowUp) contextHerbs else null
-
-            // الجواب المحلي أولاً (من الموسوعة مباشرة).
-            var reply = withContext(Dispatchers.Default) {
-                HerbAssistant.answerDetailed(effectiveQuestion, contextHerbs, allowCompare, contextBlends)
-            }
-
-            // هل العشبة غير موجودة محلياً؟ (لا اسم عشبة ولا متابعة، والتطابق ضعيف أو السؤال يبدو استعلام عشبة)
-            var weakLocal = false
-            var shouldSearchWeb = false
-            if (showThinkingBubble && !hasExplicitHerb && !useFollowUp) {
-                val flags = withContext(Dispatchers.Default) {
-                    if (HerbAssistant.hasTrainedMatch(effectiveQuestion) || HerbAssistant.isSafetyCritical(question)) {
-                        false to false
-                    } else {
-                        val strong = HerbAssistant.isLocalAnswerStrong(
-                            HerbAssistant.localSearchStrength(effectiveQuestion, allHerbs, blends)
-                        )
-                        (!strong) to (!strong || HerbAssistant.looksLikeHerbLookup(effectiveQuestion))
-                    }
-                }
-                weakLocal = flags.first
-                shouldSearchWeb = flags.second
-            }
-
-            val safetyCritical = withContext(Dispatchers.Default) {
-                HerbAssistant.isSafetyCritical(question) || HerbAssistant.hasTrainedMatch(effectiveQuestion)
-            }
-            val compareMode = allowCompare && (attached.size >= 2 || mentioned.size >= 2)
-            val localAiUsable = showThinkingBubble && !safetyCritical && !compareMode &&
-                LocalLlmManager.isUsable(context, ecoMode)
-            var localAnswered = false
-            var finalGrounding = Grounding.EMPTY
-            if (localAiUsable && !weakLocal) {
-                try {
-                    finalGrounding = withContext(Dispatchers.Default) {
-                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict, 8)
-                    }
-                    if (!finalGrounding.isEmpty) {
+            var lastPartialUiUpdate = 0L
+            val result = SemoPipeline.run(
+                SemoPipeline.Request(
+                    question = question,
+                    showThinkingBubble = showThinkingBubble,
+                    attached = attached,
+                    allHerbs = allHerbs,
+                    blends = blends,
+                    focusHerbs = focusHerbs,
+                    priorTurns = priorTurns,
+                    context = context,
+                    ecoMode = ecoMode
+                ),
+                SemoPipeline.Hooks(
+                    onPartial = { partial ->
+                        val now = System.currentTimeMillis()
                         val placeholderId = thinkingMessageId
-                        var lastUiUpdate = 0L
-                        val localText = LocalRephraser.rephrase(groundQuestion, finalGrounding.points) { partial ->
-                            val now = System.currentTimeMillis()
-                            if (smoothAllowed && placeholderId != null && partial.isNotBlank() && now - lastUiUpdate >= 80L) {
-                                lastUiUpdate = now
-                                messages = messages.map { msg ->
-                                    if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true) else msg
-                                }
+                        if (smoothAllowed && placeholderId != null && now - lastPartialUiUpdate >= 80L) {
+                            lastPartialUiUpdate = now
+                            messages = messages.map { msg ->
+                                if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true) else msg
                             }
                         }
-                        if (localText != null) {
-                            reply = HerbAssistant.AssistantReply(localText, false)
-                            localAnswered = true
-                        } else if (reply.text.contains("لم أجد") || reply.text.contains("لست متأكد")) {
-                            reply = HerbAssistant.AssistantReply(LocalRephraser.formatFallback(finalGrounding.points), false)
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    LocalLlmManager.release()
-                }
-                if (!localAnswered && thinkingMessageId != null) {
-                    val placeholderId = thinkingMessageId
-                    messages = messages.map { msg ->
-                        if (msg.id == placeholderId) msg.copy(text = thinkingPhrasePool.random(), isPlaceholder = true, streaming = false) else msg
-                    }
-                }
-            }
-
-            var answeredFromWeb = false
-            var understoodLocally = false
-            var forcedSuggestions: List<String> = emptyList()
-            if (!localAnswered && shouldSearchWeb && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
-                withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
-            ) {
-                val known = allHerbs.map { it.name }
-
-                // الخطوة ٢ — فهم السؤال أولاً: تحويل العامية/الأخطاء/الأسماء البديلة إلى أسماء دقيقة
-                // من الموسوعة وصياغة قياسية، ثم الجواب دائماً من نصوص الموسوعة محلياً.
-                val earlyGrounding = withContext(Dispatchers.Default) {
-                    HybridSearch.rank(effectiveQuestion, allHerbs, groundRestrict)
-                }
-                val understood = if (earlyGrounding.bestScore < SearchTuning.onlineExpandThreshold) {
-                    withContext(Dispatchers.IO) { OnlineAssistant.understandQuestion(question, known) }
-                } else null
-                if (understood != null) {
-                    val matchedHerbs = understood.herbs.mapNotNull { m ->
-                        val s = m.trim()
-                        allHerbs.firstOrNull { it.name.trim().equals(s, ignoreCase = true) }
-                            ?: s.takeIf { it.length >= 3 }?.let { part -> allHerbs.firstOrNull { it.name.contains(part, ignoreCase = true) } }
-                    }.distinctBy { it.id }.take(3)
-                    val rewritten = understood.rewritten.ifBlank { question }
-                    if (matchedHerbs.isNotEmpty()) {
-                        focusHerbs = matchedHerbs
-                        reply = withContext(Dispatchers.Default) {
-                            HerbAssistant.answerDetailed(rewritten, matchedHerbs, matchedHerbs.size > 1, emptyList())
-                        }
-                        groundQuestion = rewritten
-                        groundRestrict = matchedHerbs
-                        understoodLocally = true
-                    } else if (weakLocal && rewritten != question) {
-                        val strength = withContext(Dispatchers.Default) {
-                            HerbAssistant.localSearchStrength(rewritten, allHerbs, blends)
-                        }
-                        if (HerbAssistant.isLocalAnswerStrong(strength)) {
-                            reply = withContext(Dispatchers.Default) {
-                                HerbAssistant.answerDetailed(rewritten, allHerbs, false, blends)
-                            }
-                            groundQuestion = rewritten
-                            groundRestrict = null
-                            understoodLocally = true
-                        }
-                    }
-                }
-
-              if (!understoodLocally) {
-                val lookup = withContext(Dispatchers.IO) { OnlineAssistant.lookupHerb(question, known) }
-                when (lookup) {
-                    is OnlineAssistant.WebLookup.Found -> {
-                        val matched = lookup.existingMatch?.let { m ->
-                            allHerbs.firstOrNull { it.name.trim().equals(m.trim(), ignoreCase = true) }
-                        }
-                        if (matched != null) {
-                            forcedSuggestions = listOf(matched.name)
-                            reply = HerbAssistant.AssistantReply(
-                                "لم أجد «${lookup.herb.name}» في الموسوعة. الأقرب بحسب البحث هو «${matched.name}»، لكن لا أريد الجزم بأنهما نفس النبات. اضغط على الاسم أدناه إن كنت تقصده.",
-                                false
-                            )
-                            answeredFromWeb = true
-                        } else {
-                            val learned = lookup.herb
-                            val asHerb = learned.toHerb()
-                            if (asHerb != null) {
-                                onWebHerbLearned(learned)
-                                focusHerbs = listOf(asHerb)
-                                val fromWebHerb = withContext(Dispatchers.Default) {
-                                    HerbAssistant.answerDetailed(question, listOf(asHerb), true, emptyList())
-                                }
-                                // الصياغة: إن كان النموذج المحلي جاهزاً يعيد صياغة ما جُمع من الإنترنت.
-                                val webPoints = withContext(Dispatchers.Default) {
-                                    val fields = HerbAssistant.intentFields(question).ifEmpty { setOf("الفوائد") }
-                                    HerbAssistant.searchPoints(asHerb)
-                                        .filter { it.first in fields }
-                                        .map { GroundedPoint(asHerb.id, asHerb.name, it.first, it.second, 1.0) }
-                                }
-                                val phrased = if (webPoints.isNotEmpty() && !compareMode && !safetyCritical &&
-                                    LocalLlmManager.isUsable(context, ecoMode)
-                                ) {
-                                    try {
-                                        LocalRephraser.rephrase(question, webPoints)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Throwable) {
-                                        null
-                                    }
-                                } else null
-                                reply = HerbAssistant.AssistantReply(
-                                    "🌐 لم أجد «${learned.name}» في الموسوعة، فبحثت عنها في الإنترنت وحفظتها " +
-                                        "عندي (بانتظار مراجعة المطوّر):\n\n" + (phrased ?: fromWebHerb.text),
-                                    false
-                                )
-                                answeredFromWeb = true
+                    },
+                    onLocalFailed = {
+                        val placeholderId = thinkingMessageId
+                        if (placeholderId != null) {
+                            messages = messages.map { msg ->
+                                if (msg.id == placeholderId) msg.copy(text = thinkingPhrasePool.random(), isPlaceholder = true, streaming = false) else msg
                             }
                         }
-                    }
-                    OnlineAssistant.WebLookup.NotHerb -> {
-                        // ليست عشبة محدّدة. إن كان الجواب المحلي ضعيفاً فقط: Gemini يجيب من أقرب أعشاب الموسوعة.
-                        if (weakLocal) {
-                            val generalGrounding = withContext(Dispatchers.Default) {
-                                HybridSearch.rank(effectiveQuestion, allHerbs, null)
-                            }
-                            if (!generalGrounding.isEmpty) {
-                                val general = OnlineAssistant.answerGrounded(question, generalGrounding.points, priorTurns)
-                                if (general != null && general.text.isNotBlank()) {
-                                    reply = general
-                                    answeredFromWeb = true
-                                }
-                            }
-                        }
-                    }
-                    null -> Unit // فشل الاتصال: يبقى الجواب المحلي بلا أي رسالة خطأ.
-                }
-              }
-            }
-
-            // ═══ ملاذ عند فشل Gemini/غياب المفتاح: عشبة غير موجودة بالموسوعة ═══
-            // ١) جمع معلومات من ويكيبيديا العربية (بلا مفتاح) ثم صياغتها بالنموذج المحلي إن توفر.
-            // ٢) بلا إنترنت: جواب قصير من معرفة النموذج المحلي العامة، موسوم بوضوح أنه غير موثّق.
-            if (showThinkingBubble && !safetyCritical && !compareMode && !localAnswered && !answeredFromWeb &&
-                !understoodLocally && weakLocal && shouldSearchWeb &&
-                withContext(Dispatchers.Default) { HerbAssistant.looksLikeHerbLookup(effectiveQuestion) }
-            ) {
-                val netOk = withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
-                val localUsable = LocalLlmManager.isUsable(context, ecoMode)
-                var fallbackText: String? = null
-                try {
-                    if (netOk) {
-                        val gathered = WebGather.gather(effectiveQuestion)
-                        if (gathered.isNotEmpty()) {
-                            val phrased = if (localUsable) LocalRephraser.rephrase(effectiveQuestion, gathered) else null
-                            fallbackText = "🌐 لم أجد هذه العشبة في الموسوعة، فبحثت عنها في الإنترنت (ويكيبيديا العربية). " +
-                                "معلومات عامة غير طبية ولم تُراجَع:\n\n" + (phrased ?: LocalRephraser.formatFallback(gathered))
-                        }
-                    }
-                    if (fallbackText == null && localUsable) {
-                        val own = LocalRephraser.answerFromKnowledge(effectiveQuestion)
-                        if (own != null) {
-                            fallbackText = "⚠️ لم أجد هذه العشبة في الموسوعة ولا يتوفر إنترنت للتحقق. " +
-                                "هذا من معرفة النموذج المحلي العامة وقد يكون غير دقيق، فلا تعتمد عليه طبياً:\n\n" + own
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    LocalLlmManager.release()
-                }
-                if (fallbackText != null) {
-                    reply = HerbAssistant.AssistantReply(SemoReplyPolicy.appendNotice(fallbackText), false)
-                }
-            }
-
-            // سؤال لم نجد له جواباً لا محلياً ولا عبر الإنترنت: يُسجَّل للمطوّر ليعرف ما ينقص الموسوعة.
-            // الخطوة ٣ — تدقيق أخير على أي رد (تنبيه طبي للحالات الحساسة) قبل عرضه.
-            if (showThinkingBubble && !safetyCritical && !answeredFromWeb && !localAnswered) {
-                if (finalGrounding.isEmpty) {
-                    finalGrounding = withContext(Dispatchers.Default) {
-                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
-                    }
-                }
-                val groundedEnough = !finalGrounding.isEmpty && (!weakLocal || understoodLocally)
-                if (groundedEnough && !compareMode && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
-                    withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
-                ) {
-                    val points = finalGrounding.points
-                    val online = OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns)
-                    if (online != null && online.text.isNotBlank() &&
-                        RephraseValidator.validate(online.text, points).ok
-                    ) {
-                        reply = online
-                    }
-                }
-            }
-
-            reply = withContext(Dispatchers.Default) { HerbAssistant.verifyReply(question, reply) }
-
-            if (weakLocal && !answeredFromWeb && !understoodLocally) onUnanswered(question)
-
-            val shaped = if (showThinkingBubble && !safetyCritical) {
-                SemoReplyPolicy.shape(reply.text)
-            } else {
-                SemoReplyPolicy.Shaped(reply.text, null)
-            }
-            val refusal = reply.text.contains("لم أجد") || reply.text.contains("لست متأكد")
-            val replySources = if (showThinkingBubble && !safetyCritical && !refusal && !finalGrounding.isEmpty) {
-                finalGrounding.sources()
-            } else emptyList()
-            val nameSuggestions = if (forcedSuggestions.isNotEmpty()) forcedSuggestions else if (weakLocal && !answeredFromWeb && !understoodLocally && !hasExplicitHerb) {
-                withContext(Dispatchers.Default) { NameSuggester.suggest(question, allHerbs, 3) }
-            } else emptyList()
+                    },
+                    onWebHerbLearned = onWebHerbLearned,
+                    onUnanswered = onUnanswered
+                )
+            )
+            focusHerbs = result.focusHerbs
+            val reply = result.reply
+            val shaped = result.shaped
+            val replySources = result.sources
+            val nameSuggestions = result.suggestions
 
             messages = if (thinkingMessageId != null) {
                 messages.map { msg ->
