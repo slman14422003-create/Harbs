@@ -20,7 +20,12 @@ class LocalLlmStore(context: Context) {
         get() = prefs.getString(KEY_TOKEN, "") ?: ""
         set(value) { prefs.edit().putString(KEY_TOKEN, value.trim()).apply() }
 
+    var loadInProgress: Boolean
+        get() = prefs.getBoolean(KEY_LOADING, false)
+        set(value) { prefs.edit().putBoolean(KEY_LOADING, value).commit() }
+
     private companion object {
+        const val KEY_LOADING = "load_in_progress"
         const val KEY_ENABLED = "enabled"
         const val KEY_MODEL = "model_id"
         const val KEY_TOKEN = "hf_token"

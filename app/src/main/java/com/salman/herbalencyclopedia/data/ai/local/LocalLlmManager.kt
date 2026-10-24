@@ -43,6 +43,7 @@ object LocalLlmManager {
     const val ERR_NETWORK = "network"
     const val ERR_SIZE = "size"
     const val ERR_OTHER = "other"
+    const val ERR_CRASHED = "crashed"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loadMutex = Mutex()
@@ -58,7 +59,13 @@ object LocalLlmManager {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
-        store = LocalLlmStore(context.applicationContext)
+        val created = LocalLlmStore(context.applicationContext)
+        store = created
+        if (created.loadInProgress) {
+            created.loadInProgress = false
+            created.enabled = false
+            _status.value = _status.value.copy(errorCode = ERR_CRASHED)
+        }
         refresh()
     }
 
@@ -214,12 +221,15 @@ object LocalLlmManager {
             if (!hasMemoryHeadroom()) return@withLock null
             try {
                 val created = current ?: LiteRtLmEngine(ctx())
+                store?.loadInProgress = true
                 created.load(modelFile(spec).absolutePath)
+                store?.loadInProgress = false
                 engine = created
                 created
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                store?.loadInProgress = false
                 engine?.release()
                 engine = null
                 null

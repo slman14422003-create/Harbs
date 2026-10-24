@@ -48,6 +48,9 @@ import com.salman.herbalencyclopedia.data.ai.SemoReplyPolicy
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.ai.local.LocalLlmManager
 import com.salman.herbalencyclopedia.data.ai.local.LocalRephraser
+import com.salman.herbalencyclopedia.data.ai.local.RephraseValidator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import com.salman.herbalencyclopedia.data.search.Grounding
 import com.salman.herbalencyclopedia.data.search.HybridSearch
 import com.salman.herbalencyclopedia.data.search.NameSuggester
@@ -186,7 +189,14 @@ fun SemoAssistantScreen(
         messages = messages + ChatMessage(question, isUser = true)
         inputText = ""
         isThinking = true
-        scope.launch {
+        val failureHandler = CoroutineExceptionHandler { _, _ ->
+            isThinking = false
+            messages = messages.filterNot { it.isPlaceholder } + ChatMessage(
+                text = SemoReplyPolicy.NOT_ENOUGH_INFO,
+                isUser = false
+            )
+        }
+        scope.launch(failureHandler) {
             delay((400L..750L).random())
 
             // ── "أفكّر قبل أن أجيب": بنفس شروط `if` الأولى التي يستخدمها
@@ -274,9 +284,52 @@ fun SemoAssistantScreen(
                 shouldSearchWeb = flags.second
             }
 
+            val safetyCritical = withContext(Dispatchers.Default) {
+                HerbAssistant.isSafetyCritical(question) || HerbAssistant.hasTrainedMatch(effectiveQuestion)
+            }
+            val compareMode = allowCompare && (attached.size >= 2 || mentioned.size >= 2)
+            val localAiUsable = showThinkingBubble && !safetyCritical && !compareMode &&
+                LocalLlmManager.isUsable(context, ecoMode)
+            var localAnswered = false
+            var finalGrounding = Grounding.EMPTY
+            if (localAiUsable && !weakLocal) {
+                try {
+                    finalGrounding = withContext(Dispatchers.Default) {
+                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
+                    }
+                    if (!finalGrounding.isEmpty) {
+                        val placeholderId = thinkingMessageId
+                        var lastUiUpdate = 0L
+                        val localText = LocalRephraser.rephrase(groundQuestion, finalGrounding.points) { partial ->
+                            val now = System.currentTimeMillis()
+                            if (smoothAllowed && placeholderId != null && partial.isNotBlank() && now - lastUiUpdate >= 80L) {
+                                lastUiUpdate = now
+                                messages = messages.map { msg ->
+                                    if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true) else msg
+                                }
+                            }
+                        }
+                        if (localText != null) {
+                            reply = HerbAssistant.AssistantReply(localText, false)
+                            localAnswered = true
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    LocalLlmManager.release()
+                }
+                if (!localAnswered && thinkingMessageId != null) {
+                    val placeholderId = thinkingMessageId
+                    messages = messages.map { msg ->
+                        if (msg.id == placeholderId) msg.copy(text = thinkingPhrasePool.random(), isPlaceholder = true, streaming = false) else msg
+                    }
+                }
+            }
+
             var answeredFromWeb = false
             var understoodLocally = false
-            if (shouldSearchWeb && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
+            if (!localAnswered && shouldSearchWeb && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
                 withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
             ) {
                 val known = allHerbs.map { it.name }
@@ -382,44 +435,22 @@ fun SemoAssistantScreen(
 
             // سؤال لم نجد له جواباً لا محلياً ولا عبر الإنترنت: يُسجَّل للمطوّر ليعرف ما ينقص الموسوعة.
             // الخطوة ٣ — تدقيق أخير على أي رد (تنبيه طبي للحالات الحساسة) قبل عرضه.
-            val safetyCritical = withContext(Dispatchers.Default) {
-                HerbAssistant.isSafetyCritical(question) || HerbAssistant.hasTrainedMatch(effectiveQuestion)
-            }
-            val compareMode = allowCompare && (attached.size >= 2 || mentioned.size >= 2)
-            var finalGrounding = Grounding.EMPTY
-            if (showThinkingBubble && !safetyCritical && !answeredFromWeb) {
-                finalGrounding = withContext(Dispatchers.Default) {
-                    HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
+            if (showThinkingBubble && !safetyCritical && !answeredFromWeb && !localAnswered) {
+                if (finalGrounding.isEmpty) {
+                    finalGrounding = withContext(Dispatchers.Default) {
+                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
+                    }
                 }
                 val groundedEnough = !finalGrounding.isEmpty && (!weakLocal || understoodLocally)
-                if (groundedEnough && !compareMode) {
+                if (groundedEnough && !compareMode && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
+                    withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+                ) {
                     val points = finalGrounding.points
-                    var rephrased = false
-                    if (LocalLlmManager.isUsable(context, ecoMode)) {
-                        val placeholderId = thinkingMessageId
-                        var lastUiUpdate = 0L
-                        val localText = LocalRephraser.rephrase(groundQuestion, points) { partial ->
-                            val now = System.currentTimeMillis()
-                            if (smoothAllowed && placeholderId != null && partial.isNotBlank() && now - lastUiUpdate >= 80L) {
-                                lastUiUpdate = now
-                                messages = messages.map { msg ->
-                                    if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true) else msg
-                                }
-                            }
-                        }
-                        if (localText != null) {
-                            reply = HerbAssistant.AssistantReply(localText, false)
-                            rephrased = true
-                        }
-                    }
-                    if (!rephrased && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
-                        withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+                    val online = OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns)
+                    if (online != null && online.text.isNotBlank() &&
+                        RephraseValidator.validate(online.text, points).ok
                     ) {
-                        val online = OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns)
-                        if (online != null && online.text.isNotBlank()) {
-                            reply = online
-                            rephrased = true
-                        }
+                        reply = online
                     }
                 }
             }

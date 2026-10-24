@@ -129,6 +129,7 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
                     LocalLlmManager.ERR_SPACE -> "المساحة غير كافية على الجهاز"
                     LocalLlmManager.ERR_NETWORK -> "انقطع التنزيل، أعد المحاولة وسيُكمل من حيث توقف"
                     LocalLlmManager.ERR_SIZE -> "الملف المحمّل غير مكتمل"
+                    LocalLlmManager.ERR_CRASHED -> "توقف التشغيل أثناء تحميل النموذج، فعُطّل الذكاء المحلي تلقائياً. جرّب نموذجاً أصغر أو أعد التفعيل"
                     else -> "حدث خطأ غير متوقع"
                 }
                 Text(tr(message), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

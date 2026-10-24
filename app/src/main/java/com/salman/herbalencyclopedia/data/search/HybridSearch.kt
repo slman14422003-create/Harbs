@@ -33,6 +33,7 @@ object HybridSearch {
     private const val POINTS_PER_NAMED_HERB = 4
     private const val EMBED_CANDIDATES = 12
     private const val SEMANTIC_FLOOR = 0.20
+    private const val RELATIVE_CUTOFF = 0.40
 
     private class EngineInfo(val norm: Double, val isName: Boolean, val kind: MatchField?)
 
@@ -157,7 +158,9 @@ object HybridSearch {
             ordered = rerankWithEmbedder(embedder, question, ordered)
         }
 
-        val kept = ordered.filter { it.score >= SearchTuning.minPointScore }.take(limit)
+        val top = ordered.firstOrNull()?.score ?: 0.0
+        val floor = maxOf(SearchTuning.minPointScore, top * RELATIVE_CUTOFF)
+        val kept = ordered.filter { it.score >= floor }.take(limit)
         if (kept.isEmpty()) return Grounding(emptyList(), ordered.firstOrNull()?.score ?: 0.0)
         return Grounding(kept, kept.first().score)
     }

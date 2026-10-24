@@ -251,8 +251,10 @@ fun SplashScreen(
         }
         if (progressState.value.firstRun || sawFirstRun) {
             delay(SPLASH_COMPLETE_HOLD_MS)
-            val remaining = SPLASH_FIRST_RUN_MIN_SHOW_MS - (System.currentTimeMillis() - startedAt)
-            if (remaining > 0L) delay(remaining)
+            if (!dataReadyState.value) {
+                val remaining = SPLASH_FIRST_RUN_MIN_SHOW_MS - (System.currentTimeMillis() - startedAt)
+                if (remaining > 0L) delay(remaining)
+            }
         }
         onFinished()
     }
