@@ -21,13 +21,19 @@ object LocalRephraser {
 
     const val SYSTEM_PROMPT =
         "أنت «سيمو» مساعد موسوعة الأعشاب الطبية. أجب عن السؤال بالاعتماد فقط على المعلومات " +
-            "المعطاة لك من الموسوعة.\n" +
+            "المعطاة لك.\n" +
             "القواعد:\n" +
             "1) ابدأ بالجواب مباشرة في جملة واحدة واضحة.\n" +
             "2) ثم اذكر كل عشبة في سطر مستقل يبدأ بـ «• » ثم اسم العشبة ثم نقطتان ثم المعلومة مختصرة.\n" +
             "3) لا تضف أي معلومة أو رقم أو نصيحة غير موجودة في المعلومات المعطاة، ولا تحذف أي تحذير أو ضرر مذكور.\n" +
             "4) اكتب بالعربية الفصحى المبسطة فقط وبدون رموز تنسيق مثل ** أو #.\n" +
             "5) إن لم تكفِ المعلومات للجواب فقل ذلك صراحة."
+
+    const val KNOWLEDGE_SYSTEM_PROMPT =
+        "أنت «سيمو» مساعد أعشاب. العشبة المسؤول عنها غير موجودة في الموسوعة ولا يتوفر إنترنت للتحقق. " +
+            "أجب باختصار شديد (ثلاثة أسطر كحد أقصى) بالعربية الفصحى المبسطة بمعلومات عامة معروفة فقط، " +
+            "بدون أي أرقام أو جرعات وبدون رموز تنسيق مثل ** أو #. " +
+            "إن لم تكن متأكداً من العشبة فقل فقط: لا أعرف هذه العشبة بشكل مؤكد."
 
     private fun trimPoint(text: String): String {
         val t = text.trim()
@@ -38,7 +44,7 @@ object LocalRephraser {
     fun select(points: List<GroundedPoint>): List<GroundedPoint> = points.take(MAX_POINTS)
 
     fun buildUserPrompt(question: String, points: List<GroundedPoint>, noThink: Boolean = false): String = buildString {
-        append("السؤال: ").append(question.trim()).append("\n\nالمعلومات من الموسوعة:\n")
+        append("السؤال: ").append(question.trim()).append("\n\nالمعلومات:\n")
         val grouped = LinkedHashMap<String, MutableList<GroundedPoint>>()
         for (p in points) grouped.getOrPut(p.herbName) { ArrayList() }.add(p)
         for ((name, list) in grouped) {
@@ -50,7 +56,7 @@ object LocalRephraser {
         if (noThink) append(" /no_think")
     }
 
-    /** جواب منسَّق مباشرة من نصوص الموسوعة (بلا نموذج) عند فشل النموذج أو عدم كفاية الجواب المحلي. */
+    /** جواب منسَّق مباشرة من النقاط (بلا نموذج) عند فشل النموذج أو عدم كفاية الجواب المحلي. */
     fun formatFallback(points: List<GroundedPoint>): String {
         val grouped = LinkedHashMap<String, MutableList<GroundedPoint>>()
         for (p in select(points)) grouped.getOrPut(p.herbName) { ArrayList() }.add(p)
@@ -63,15 +69,14 @@ object LocalRephraser {
         }.trim()
     }
 
-    suspend fun rephrase(
-        question: String,
-        points: List<GroundedPoint>,
-        onPartial: ((String) -> Unit)? = null
+    /** يولّد نصاً بمهل تكيفية (أول كلمة / بين الكلمات / سقف). null عند الفشل أو التعليق. */
+    private suspend fun generate(
+        system: String,
+        user: String,
+        stripThinking: Boolean,
+        onPartial: ((String) -> Unit)?
     ): String? {
-        if (points.isEmpty()) return null
-        val used = select(points)
         val engine = LocalLlmManager.loadIfNeeded() ?: return null
-        val spec = LocalLlmManager.selectedSpec()
         val buffer = StringBuilder()
         val lastActivity = AtomicLong(System.currentTimeMillis())
         val gotToken = AtomicBoolean(false)
@@ -80,16 +85,15 @@ object LocalRephraser {
             withTimeoutOrNull(ABSOLUTE_TIMEOUT_MS) {
                 coroutineScope {
                     val gen = launch {
-                        engine.generate(SYSTEM_PROMPT, buildUserPrompt(question, used, spec.stripThinking))
-                            .collect { chunk ->
-                                gotToken.set(true)
-                                lastActivity.set(System.currentTimeMillis())
-                                buffer.append(chunk)
-                                if (onPartial != null) {
-                                    val partial = if (spec.stripThinking) RephraseValidator.stripThinking(buffer.toString()) else buffer.toString()
-                                    onPartial(partial)
-                                }
+                        engine.generate(system, user).collect { chunk ->
+                            gotToken.set(true)
+                            lastActivity.set(System.currentTimeMillis())
+                            buffer.append(chunk)
+                            if (onPartial != null) {
+                                val partial = if (stripThinking) RephraseValidator.stripThinking(buffer.toString()) else buffer.toString()
+                                onPartial(partial)
                             }
+                        }
                     }
                     val watchdog = launch {
                         while (true) {
@@ -115,12 +119,34 @@ object LocalRephraser {
             return null
         }
         if (finished != true) {
-            // انتهت المهلة: لا نُفرغ النموذج من الذاكرة (إعادة التحميل أبطأ من التوليد نفسه).
+            // لا نُفرغ النموذج من الذاكرة عند التعليق (إعادة التحميل أبطأ من التوليد نفسه).
             LocalLlmManager.report("timeout")
             return null
         }
-        val text = RephraseValidator.stripThinking(buffer.toString())
+        return RephraseValidator.stripThinking(buffer.toString())
+    }
+
+    suspend fun rephrase(
+        question: String,
+        points: List<GroundedPoint>,
+        onPartial: ((String) -> Unit)? = null
+    ): String? {
+        if (points.isEmpty()) return null
+        val used = select(points)
+        val spec = LocalLlmManager.selectedSpec()
+        val text = generate(SYSTEM_PROMPT, buildUserPrompt(question, used, spec.stripThinking), spec.stripThinking, onPartial)
+            ?: return null
         val verdict = RephraseValidator.validateLocal(text, used)
+        LocalLlmManager.report(if (verdict.ok) null else "rejected: " + verdict.reason)
+        return if (verdict.ok) text else null
+    }
+
+    /** آخر ملاذ بلا إنترنت: جواب قصير من معرفة النموذج العامة (بلا أرقام/جرعات). */
+    suspend fun answerFromKnowledge(question: String): String? {
+        val spec = LocalLlmManager.selectedSpec()
+        val user = "السؤال: " + question.trim() + if (spec.stripThinking) " /no_think" else ""
+        val text = generate(KNOWLEDGE_SYSTEM_PROMPT, user, spec.stripThinking, null) ?: return null
+        val verdict = RephraseValidator.validateGeneral(text)
         LocalLlmManager.report(if (verdict.ok) null else "rejected: " + verdict.reason)
         return if (verdict.ok) text else null
     }

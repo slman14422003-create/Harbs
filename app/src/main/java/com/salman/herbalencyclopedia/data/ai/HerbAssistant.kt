@@ -1039,10 +1039,26 @@ object HerbAssistant {
         var bestAutoScore = 0.0
         exampleWords(AiConfig.autoLearnedExamples).forEach { (example, words) ->
             val score = jaccard(qWords, words)
-            if (score > bestAutoScore) { bestAutoScore = score; bestAuto = example.response }
+            // حارس: لا يُقبل تطابق متعلَّم ذاتياً إن كان في السؤال كلمة مميِّزة (اسم عشبة مثلاً)
+            // غير موجودة في نمط الحالة، وإلا أُجيب عن "فوائد الزنجبيل" بحالة "فوائد البقدونس".
+            if (score > bestAutoScore && !hasUnmatchedContentWord(question, example.pattern)) {
+                bestAutoScore = score; bestAuto = example.response
+            }
         }
         val autoThreshold = (AiConfig.trainedMatchThreshold + 0.15).coerceAtMost(0.95)
         return if (bestAutoScore >= autoThreshold) bestAuto else null
+    }
+
+    private fun hasUnmatchedContentWord(question: String, pattern: String): Boolean {
+        val patternWords = wordsOf(pattern)
+        val known = HashSet<String>()
+        for (w in patternWords + ArabicLexicon.expandForms(patternWords)) {
+            known += w
+            known += ArabicLexicon.stripAl(w)
+        }
+        return wordsOf(question).any { w ->
+            w.length >= 4 && w !in known && ArabicLexicon.stripAl(w) !in known
+        }
     }
 
     // ذاكرتا تخزين مؤقت لكلمات أنماط الحالات المدرَّبة (يدوياً/ذاتياً) بعد

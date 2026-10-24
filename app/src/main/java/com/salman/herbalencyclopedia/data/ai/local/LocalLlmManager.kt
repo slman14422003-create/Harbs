@@ -65,6 +65,7 @@ object LocalLlmManager {
         if (created.loadInProgress) {
             created.loadInProgress = false
             created.enabled = false
+            created.gpuDisabled = true
             _status.value = _status.value.copy(errorCode = ERR_CRASHED)
         }
         refresh()
@@ -85,7 +86,7 @@ object LocalLlmManager {
 
     fun installedBytes(spec: LocalModelSpec): Long = if (isInstalled(spec)) modelFile(spec).length() else 0L
 
-    fun supportReason(context: Context, ecoMode: Boolean): String? {
+    fun supportReason(context: Context, ecoMode: Boolean, spec: LocalModelSpec = selectedSpec()): String? {
         if (Build.SUPPORTED_ABIS.none { it == "arm64-v8a" }) return "الجهاز غير مدعوم: يتطلب معالج ARM بـ64 بت"
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (am != null) {
@@ -93,6 +94,9 @@ object LocalLlmManager {
             val info = ActivityManager.MemoryInfo()
             am.getMemoryInfo(info)
             if (info.totalMem < MIN_TOTAL_RAM_BYTES) return "الذاكرة أقل من 4 غيغابايت"
+            if (info.totalMem < spec.minTotalRamMb * 1024L * 1024L) {
+                return "ذاكرة الجهاز لا تكفي لهذا النموذج (يحتاج نحو " + (spec.minTotalRamMb / 1000 + 1) + " غيغابايت). اختر نموذجاً أصغر"
+            }
         }
         if (ecoMode) return "غير متاح في وضع الأداء الاقتصادي"
         return null
@@ -206,11 +210,12 @@ object LocalLlmManager {
         return isInstalled(LocalLlmModels.byId(st.modelId))
     }
 
-    private fun hasMemoryHeadroom(): Boolean {
+    private fun hasMemoryHeadroom(spec: LocalModelSpec): Boolean {
         val am = ctx().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        return info.availMem >= MIN_AVAILABLE_RAM_BYTES
+        val needed = maxOf(MIN_AVAILABLE_RAM_BYTES, spec.approxSizeMb * 1024L * 1024L * 6 / 10)
+        return info.availMem >= needed
     }
 
     suspend fun loadIfNeeded(): LocalLlmEngine? = withContext(Dispatchers.IO) {
@@ -219,14 +224,14 @@ object LocalLlmManager {
             if (current != null && current.isLoaded) return@withLock current
             val spec = selectedSpec()
             if (!isInstalled(spec)) return@withLock null
-            if (!hasMemoryHeadroom()) {
+            if (!hasMemoryHeadroom(spec)) {
                 report("low_memory")
                 return@withLock null
             }
             try {
                 val created = current ?: LiteRtLmEngine(ctx())
                 store?.loadInProgress = true
-                created.load(modelFile(spec).absolutePath)
+                created.load(modelFile(spec).absolutePath, spec.preferGpu && store?.gpuDisabled != true)
                 store?.loadInProgress = false
                 engine = created
                 created

@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.flow
 
 interface LocalLlmEngine {
     val isLoaded: Boolean
-    fun load(modelPath: String)
+    fun load(modelPath: String, preferGpu: Boolean = false)
     fun generate(systemPrompt: String, userPrompt: String): Flow<String>
     fun release()
 }
@@ -26,9 +26,28 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
     override val isLoaded: Boolean
         get() = synchronized(lock) { engine != null }
 
-    override fun load(modelPath: String) {
+    override fun load(modelPath: String, preferGpu: Boolean) {
         synchronized(lock) {
             if (engine != null) return
+            if (preferGpu) {
+                // GPU يخفّف الحمل عن المعالج كثيراً؛ إن فشل نرجع للمعالج بلا خطأ للمستخدم.
+                val gpu = runCatching {
+                    val e = Engine(
+                        EngineConfig(modelPath = modelPath, backend = Backend.GPU(), cacheDir = appContext.cacheDir.path)
+                    )
+                    try {
+                        e.initialize()
+                    } catch (t: Throwable) {
+                        runCatching { e.close() }
+                        throw t
+                    }
+                    e
+                }.getOrNull()
+                if (gpu != null) {
+                    engine = gpu
+                    return
+                }
+            }
             val config = EngineConfig(
                 modelPath = modelPath,
                 backend = Backend.CPU(),

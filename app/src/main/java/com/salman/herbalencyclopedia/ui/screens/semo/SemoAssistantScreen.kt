@@ -46,12 +46,14 @@ import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.OnlineAssistant
 import com.salman.herbalencyclopedia.data.ai.SemoReplyPolicy
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
+import com.salman.herbalencyclopedia.data.ai.WebGather
 import com.salman.herbalencyclopedia.data.ai.local.LocalLlmManager
 import com.salman.herbalencyclopedia.data.ai.local.LocalRephraser
 import com.salman.herbalencyclopedia.data.ai.local.RephraseValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import com.salman.herbalencyclopedia.data.search.Grounding
+import com.salman.herbalencyclopedia.data.search.GroundedPoint
 import com.salman.herbalencyclopedia.data.search.HybridSearch
 import com.salman.herbalencyclopedia.data.search.NameSuggester
 import com.salman.herbalencyclopedia.data.search.SearchTuning
@@ -395,9 +397,27 @@ fun SemoAssistantScreen(
                                 val fromWebHerb = withContext(Dispatchers.Default) {
                                     HerbAssistant.answerDetailed(question, listOf(asHerb), true, emptyList())
                                 }
+                                // الصياغة: إن كان النموذج المحلي جاهزاً يعيد صياغة ما جُمع من الإنترنت.
+                                val webPoints = withContext(Dispatchers.Default) {
+                                    val fields = HerbAssistant.intentFields(question).ifEmpty { setOf("الفوائد") }
+                                    HerbAssistant.searchPoints(asHerb)
+                                        .filter { it.first in fields }
+                                        .map { GroundedPoint(asHerb.id, asHerb.name, it.first, it.second, 1.0) }
+                                }
+                                val phrased = if (webPoints.isNotEmpty() && !compareMode && !safetyCritical &&
+                                    LocalLlmManager.isUsable(context, ecoMode)
+                                ) {
+                                    try {
+                                        LocalRephraser.rephrase(question, webPoints)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        null
+                                    }
+                                } else null
                                 reply = HerbAssistant.AssistantReply(
                                     "🌐 لم أجد «${learned.name}» في الموسوعة، فبحثت عنها في الإنترنت وحفظتها " +
-                                        "عندي (بانتظار مراجعة المطوّر):\n\n" + fromWebHerb.text,
+                                        "عندي (بانتظار مراجعة المطوّر):\n\n" + (phrased ?: fromWebHerb.text),
                                     false
                                 )
                                 answeredFromWeb = true
@@ -422,6 +442,42 @@ fun SemoAssistantScreen(
                     null -> Unit // فشل الاتصال: يبقى الجواب المحلي بلا أي رسالة خطأ.
                 }
               }
+            }
+
+            // ═══ ملاذ عند فشل Gemini/غياب المفتاح: عشبة غير موجودة بالموسوعة ═══
+            // ١) جمع معلومات من ويكيبيديا العربية (بلا مفتاح) ثم صياغتها بالنموذج المحلي إن توفر.
+            // ٢) بلا إنترنت: جواب قصير من معرفة النموذج المحلي العامة، موسوم بوضوح أنه غير موثّق.
+            if (showThinkingBubble && !safetyCritical && !compareMode && !localAnswered && !answeredFromWeb &&
+                !understoodLocally && weakLocal && shouldSearchWeb &&
+                withContext(Dispatchers.Default) { HerbAssistant.looksLikeHerbLookup(effectiveQuestion) }
+            ) {
+                val netOk = withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+                val localUsable = LocalLlmManager.isUsable(context, ecoMode)
+                var fallbackText: String? = null
+                try {
+                    if (netOk) {
+                        val gathered = WebGather.gather(effectiveQuestion)
+                        if (gathered.isNotEmpty()) {
+                            val phrased = if (localUsable) LocalRephraser.rephrase(effectiveQuestion, gathered) else null
+                            fallbackText = "🌐 لم أجد هذه العشبة في الموسوعة، فبحثت عنها في الإنترنت (ويكيبيديا العربية). " +
+                                "معلومات عامة غير طبية ولم تُراجَع:\n\n" + (phrased ?: LocalRephraser.formatFallback(gathered))
+                        }
+                    }
+                    if (fallbackText == null && localUsable) {
+                        val own = LocalRephraser.answerFromKnowledge(effectiveQuestion)
+                        if (own != null) {
+                            fallbackText = "⚠️ لم أجد هذه العشبة في الموسوعة ولا يتوفر إنترنت للتحقق. " +
+                                "هذا من معرفة النموذج المحلي العامة وقد يكون غير دقيق، فلا تعتمد عليه طبياً:\n\n" + own
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    LocalLlmManager.release()
+                }
+                if (fallbackText != null) {
+                    reply = HerbAssistant.AssistantReply(SemoReplyPolicy.appendNotice(fallbackText), false)
+                }
             }
 
             // سؤال لم نجد له جواباً لا محلياً ولا عبر الإنترنت: يُسجَّل للمطوّر ليعرف ما ينقص الموسوعة.

@@ -24,7 +24,13 @@ class LocalLlmStore(context: Context) {
         get() = prefs.getBoolean(KEY_LOADING, false)
         set(value) { prefs.edit().putBoolean(KEY_LOADING, value).commit() }
 
+    /** يُضبط عند اكتشاف انهيار أثناء تحميل نموذج على GPU، فيعمل بعدها على المعالج فقط. */
+    var gpuDisabled: Boolean
+        get() = prefs.getBoolean(KEY_GPU_OFF, false)
+        set(value) { prefs.edit().putBoolean(KEY_GPU_OFF, value).apply() }
+
     private companion object {
+        const val KEY_GPU_OFF = "gpu_disabled"
         const val KEY_LOADING = "load_in_progress"
         const val KEY_ENABLED = "enabled"
         const val KEY_MODEL = "model_id"

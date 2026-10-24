@@ -165,4 +165,15 @@ object RephraseValidator {
         }
         return Result(true, "ok")
     }
+
+    /** تحقق جواب المعرفة العامة (بلا مصدر): عربي نظيف، قصير، وبلا أي أرقام (تفادياً لجرعات مخترعة). */
+    fun validateGeneral(rawOutput: String): Result {
+        val output = stripThinking(rawOutput)
+        if (output.length < MIN_CHARS) return Result(false, "short")
+        if (output.length > 700) return Result(false, "too_long")
+        if (hasForeignScript(output)) return Result(false, "foreign_script")
+        if (arabicRatio(output) < 0.85) return Result(false, "not_arabic")
+        if (digitsOf(output).isNotEmpty()) return Result(false, "has_numbers")
+        return Result(true, "ok")
+    }
 }

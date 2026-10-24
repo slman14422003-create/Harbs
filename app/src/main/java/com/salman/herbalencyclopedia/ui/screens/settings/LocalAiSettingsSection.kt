@@ -1,6 +1,7 @@
 package com.salman.herbalencyclopedia.ui.screens.settings
 
 import android.content.Intent
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,10 +43,10 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by LocalLlmManager.status.collectAsState()
-    val reason = remember(performanceMode, status.enabled) {
-        LocalLlmManager.supportReason(context, !performanceMode.isHighQuality)
-    }
     val spec = LocalLlmModels.byId(status.modelId)
+    val reason = remember(performanceMode, status.enabled, status.modelId) {
+        LocalLlmManager.supportReason(context, !performanceMode.isHighQuality, spec)
+    }
     var tokenText by remember { mutableStateOf(LocalLlmManager.token()) }
     var evalRunning by remember { mutableStateOf(false) }
 
@@ -65,7 +66,10 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
             if (reason != null) {
                 Text(tr(reason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 LocalLlmModels.all.forEach { m ->
                     FilterChip(
                         selected = m.id == status.modelId,
