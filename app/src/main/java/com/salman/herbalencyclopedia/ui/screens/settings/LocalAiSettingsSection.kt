@@ -107,6 +107,13 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
                         tr("النموذج محمّل") + ": " + formatMb(status.installedBytes) + " MB",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    status.diagnostic?.let { d ->
+                        Text(
+                            tr("آخر محاولة لم تنجح") + ": " + d,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             enabled = reason == null,

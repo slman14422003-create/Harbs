@@ -120,4 +120,49 @@ object RephraseValidator {
         }
         return Result(true, "ok")
     }
+
+    /**
+     * تحقق أخف لنماذج الجهاز الصغيرة: يبقي الأمان (أرقام مخترعة، لغة أجنبية، حذف التحذيرات)
+     * ويتساهل في ذكر كل أسماء الأعشاب حرفياً وفي الطول.
+     */
+    fun validateLocal(rawOutput: String, points: List<GroundedPoint>): Result {
+        if (points.isEmpty()) return Result(false, "no_points")
+        val output = stripThinking(rawOutput)
+        if (output.length < MIN_CHARS) return Result(false, "short")
+        if (hasForeignScript(output)) return Result(false, "foreign_script")
+        if (arabicRatio(output) < 0.7) return Result(false, "not_arabic")
+
+        val inputLength = points.sumOf { it.text.length + it.herbName.length }
+        val maxLength = maxOf(900, (inputLength * 1.6).toInt())
+        if (output.length > maxLength) return Result(false, "too_long")
+
+        val inputNumbers = digitsOf(points.joinToString(" ") { it.text })
+        if (digitsOf(output).any { it !in inputNumbers }) return Result(false, "invented_number")
+
+        val vocab = outputVocabulary(output)
+
+        val herbNames = points.map { it.herbName }.distinct()
+        val mentioned = herbNames.count { name ->
+            val tokens = herbTokens(name)
+            tokens.isEmpty() || tokens.any { containsWord(vocab, it) }
+        }
+        if (mentioned * 2 < herbNames.size) return Result(false, "missing_herb")
+
+        val warningPoints = points.filter { it.field == "التحذيرات" || it.field == "الأضرار" }
+        if (warningPoints.isNotEmpty()) {
+            var satisfied = 0
+            for (p in warningPoints) {
+                val keys = wordsOf(p.text)
+                    .map { ArabicLexicon.stripAl(it) }
+                    .filter { it.length >= 4 && it !in genericWords }
+                    .distinct()
+                    .sortedByDescending { it.length }
+                    .take(4)
+                if (keys.isEmpty() || keys.any { containsWord(vocab, it) }) satisfied++
+            }
+            val required = maxOf(1, Math.ceil(warningPoints.size * 0.5).toInt())
+            if (satisfied < required) return Result(false, "missing_warning")
+        }
+        return Result(true, "ok")
+    }
 }

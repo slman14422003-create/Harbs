@@ -292,7 +292,7 @@ fun SemoAssistantScreen(
             if (localAiUsable && !weakLocal) {
                 try {
                     finalGrounding = withContext(Dispatchers.Default) {
-                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
+                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict, 8)
                     }
                     if (!finalGrounding.isEmpty) {
                         val placeholderId = thinkingMessageId
@@ -309,6 +309,8 @@ fun SemoAssistantScreen(
                         if (localText != null) {
                             reply = HerbAssistant.AssistantReply(localText, false)
                             localAnswered = true
+                        } else if (reply.text.contains("لم أجد") || reply.text.contains("لست متأكد")) {
+                            reply = HerbAssistant.AssistantReply(LocalRephraser.formatFallback(finalGrounding.points), false)
                         }
                     }
                 } catch (e: CancellationException) {

@@ -30,7 +30,8 @@ object LocalLlmManager {
         val enabled: Boolean = false,
         val modelId: String = LocalLlmModels.default.id,
         val installedBytes: Long = 0L,
-        val hasToken: Boolean = false
+        val hasToken: Boolean = false,
+        val diagnostic: String? = null
     )
 
     const val MIN_TOTAL_RAM_BYTES = 3_500L * 1024 * 1024
@@ -218,7 +219,10 @@ object LocalLlmManager {
             if (current != null && current.isLoaded) return@withLock current
             val spec = selectedSpec()
             if (!isInstalled(spec)) return@withLock null
-            if (!hasMemoryHeadroom()) return@withLock null
+            if (!hasMemoryHeadroom()) {
+                report("low_memory")
+                return@withLock null
+            }
             try {
                 val created = current ?: LiteRtLmEngine(ctx())
                 store?.loadInProgress = true
@@ -230,11 +234,16 @@ object LocalLlmManager {
                 throw e
             } catch (e: Throwable) {
                 store?.loadInProgress = false
+                report("load_error: " + (e.message ?: e.javaClass.simpleName))
                 engine?.release()
                 engine = null
                 null
             }
         }
+    }
+
+    fun report(reason: String?) {
+        _status.value = _status.value.copy(diagnostic = reason)
     }
 
     fun release() {

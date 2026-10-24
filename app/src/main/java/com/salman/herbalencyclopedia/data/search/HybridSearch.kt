@@ -160,7 +160,19 @@ object HybridSearch {
 
         val top = ordered.firstOrNull()?.score ?: 0.0
         val floor = maxOf(SearchTuning.minPointScore, top * RELATIVE_CUTOFF)
-        val kept = ordered.filter { it.score >= floor }.take(limit)
+        // تنويع النتائج: سقف نقاط لكل عشبة حتى لا تحتكر عشبة واحدة كل المواضع (يظهر عدد أكبر من الأعشاب).
+        val hasNamedHerb = engineByHerb.values.any { it.isName && it.norm >= NAME_STRONG }
+        val perHerbCap = if (hasNamedHerb) POINTS_PER_NAMED_HERB else 2
+        val perHerb = HashMap<String, Int>()
+        val kept = ArrayList<GroundedPoint>()
+        for (p in ordered) {
+            if (p.score < floor) continue
+            val used = perHerb[p.herbId] ?: 0
+            if (used >= perHerbCap) continue
+            perHerb[p.herbId] = used + 1
+            kept += p
+            if (kept.size >= limit) break
+        }
         if (kept.isEmpty()) return Grounding(emptyList(), ordered.firstOrNull()?.score ?: 0.0)
         return Grounding(kept, kept.first().score)
     }
