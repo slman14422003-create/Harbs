@@ -25,7 +25,14 @@ object SemoReplyPolicy {
 
     class Shaped(val shortText: String, val fullText: String?)
 
-    fun shape(text: String): Shaped {
+    private val boldMarks = Regex("\\*\\*|__")
+    private val headingMarks = Regex("(?m)^\\s{0,3}#{1,6}\\s*")
+
+    fun cleanMarkdown(text: String): String =
+        headingMarks.replace(boldMarks.replace(text, ""), "").replace("`", "")
+
+    fun shape(rawText: String): Shaped {
+        val text = cleanMarkdown(rawText)
         val hadNotice = text.contains(DOCTOR_NOTICE)
         val body = stripNotice(text).trim()
         val shortBody = shorten(body)

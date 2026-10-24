@@ -224,10 +224,7 @@ fun SemoAssistantScreen(
             //    يبحث Gemini في الإنترنت، فتُحفَظ العشبة في "semo_web_herbs" وتصير متاحة أوفلاين.
             // ٣) لا يُحفَظ أي جواب من Gemini كحالة مدرَّبة ذاتياً بعد الآن (كان يلوّث الموسوعة المشتركة).
             val effectiveQuestion = withContext(Dispatchers.Default) {
-                val extra = webHerbs.filter { it.isAliasOnly }
-                    .filter { w -> w.allNames.any { n -> n.length >= 3 && question.contains(n, ignoreCase = true) } }
-                    .map { it.aliasOf }.distinct()
-                if (extra.isEmpty()) question else question + " " + extra.joinToString(" ")
+                question
             }
 
             val mentioned = if (attached.isEmpty()) {
@@ -329,6 +326,7 @@ fun SemoAssistantScreen(
 
             var answeredFromWeb = false
             var understoodLocally = false
+            var forcedSuggestions: List<String> = emptyList()
             if (!localAnswered && shouldSearchWeb && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
                 withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
             ) {
@@ -380,20 +378,11 @@ fun SemoAssistantScreen(
                             allHerbs.firstOrNull { it.name.trim().equals(m.trim(), ignoreCase = true) }
                         }
                         if (matched != null) {
-                            // الاسم المسؤول عنه هو اسم بديل لعشبة موجودة: يتعلّمه سيمو ويجيب من الموسوعة مباشرة.
-                            val aliasNames = (listOf(lookup.herb.name) + lookup.herb.aliases)
-                            onWebHerbLearned(
-                                WebHerb(
-                                    id = OnlineAssistant.webHerbId("alias_" + lookup.herb.name),
-                                    name = lookup.herb.name,
-                                    aliases = aliasNames.drop(1),
-                                    aliasOf = matched.name
-                                )
+                            forcedSuggestions = listOf(matched.name)
+                            reply = HerbAssistant.AssistantReply(
+                                "لم أجد «${lookup.herb.name}» في الموسوعة. الأقرب بحسب البحث هو «${matched.name}»، لكن لا أريد الجزم بأنهما نفس النبات. اضغط على الاسم أدناه إن كنت تقصده.",
+                                false
                             )
-                            focusHerbs = listOf(matched)
-                            reply = withContext(Dispatchers.Default) {
-                                HerbAssistant.answerDetailed(question, listOf(matched), true, emptyList())
-                            }
                             answeredFromWeb = true
                         } else {
                             val learned = lookup.herb
@@ -468,7 +457,7 @@ fun SemoAssistantScreen(
             val replySources = if (showThinkingBubble && !safetyCritical && !refusal && !finalGrounding.isEmpty) {
                 finalGrounding.sources()
             } else emptyList()
-            val nameSuggestions = if (weakLocal && !answeredFromWeb && !understoodLocally && !hasExplicitHerb) {
+            val nameSuggestions = if (forcedSuggestions.isNotEmpty()) forcedSuggestions else if (weakLocal && !answeredFromWeb && !understoodLocally && !hasExplicitHerb) {
                 withContext(Dispatchers.Default) { NameSuggester.suggest(question, allHerbs, 3) }
             } else emptyList()
 
