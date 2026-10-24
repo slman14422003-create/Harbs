@@ -44,6 +44,7 @@ import com.salman.herbalencyclopedia.ui.util.tr
 import com.salman.herbalencyclopedia.data.ai.AiConfig
 import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.OnlineAssistant
+import com.salman.herbalencyclopedia.data.ai.SemoPipeline
 import com.salman.herbalencyclopedia.data.ai.SemoReplyPolicy
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.ai.WebGather
