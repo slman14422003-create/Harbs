@@ -80,7 +80,7 @@ internal fun buildPlanAnswer(herbs: List<Herb>): String = buildString {
 
 internal fun buildBenefitsAnswer(herbs: List<Herb>, qNorm: String = ""): String {
     if (herbs.size < 2) {
-        val herb = herbs.first()
+        val herb = herbs.firstOrNull() ?: return ""
         val points = splitPoints(herb.benefits)
         if (points.isEmpty()) {
             return "🔸 ${herb.name}: لا توجد فوائد مسجّلة لهذه العشبة في الموسوعة بعد."

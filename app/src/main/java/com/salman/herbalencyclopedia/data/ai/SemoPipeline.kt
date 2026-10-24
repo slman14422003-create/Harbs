@@ -63,6 +63,31 @@ object SemoPipeline {
         val route: Route
     )
 
+    private const val MAX_LOCAL_POINTS = 10
+    private const val FIELD_BENEFITS = "\u0627\u0644\u0641\u0648\u0627\u0626\u062f"
+    private const val FIELD_USAGE = "\u0627\u0644\u0627\u0633\u062a\u062e\u062f\u0627\u0645"
+
+    private fun coverHerbs(
+        points: List<GroundedPoint>,
+        herbs: List<Herb>,
+        question: String,
+        limit: Int
+    ): List<GroundedPoint> {
+        if (herbs.isEmpty()) return points
+        val present = points.map { it.herbId }.toHashSet()
+        val missing = herbs.filter { it.id !in present }
+        if (missing.isEmpty()) return points
+        val fields = HerbAssistant.intentFields(question).ifEmpty { setOf(FIELD_BENEFITS, FIELD_USAGE) }
+        val extra = ArrayList<GroundedPoint>()
+        for (herb in missing) {
+            HerbAssistant.searchPoints(herb)
+                .filter { it.first in fields }
+                .take(2)
+                .forEach { extra += GroundedPoint(herb.id, herb.name, it.first, it.second, 0.0) }
+        }
+        return points.take((limit - extra.size).coerceAtLeast(1)) + extra
+    }
+
     private suspend fun <T> safeWeb(block: suspend () -> T): T? =
         try {
             block()
@@ -143,24 +168,33 @@ object SemoPipeline {
                 HerbAssistant.isSafetyCritical(question) || HerbAssistant.hasTrainedMatch(effectiveQuestion)
             }
             val compareMode = allowCompare && (attached.size >= 2 || mentioned.size >= 2)
-            val localAiUsable = showThinkingBubble && !safetyCritical && !compareMode &&
+            val localAiUsable = showThinkingBubble && !safetyCritical &&
                 LocalLlmManager.isUsable(context, ecoMode)
             var localAnswered = false
+            var localTried = false
             var finalGrounding = Grounding.EMPTY
-            if (localAiUsable && !weakLocal) {
+            if (localAiUsable) {
                 try {
+                    val coverageHerbs = groundRestrict.orEmpty()
+                    val pointLimit = (8 + 2 * (coverageHerbs.size - 1).coerceAtLeast(0)).coerceAtMost(MAX_LOCAL_POINTS)
                     finalGrounding = withContext(Dispatchers.Default) {
-                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict, 8)
+                        HybridSearch.rank(groundQuestion, allHerbs, groundRestrict, pointLimit)
                     }
-                    if (!finalGrounding.isEmpty) {
-                        val localText = LocalRephraser.rephrase(groundQuestion, finalGrounding.points) { partial ->
+                    val readPoints = withContext(Dispatchers.Default) {
+                        coverHerbs(finalGrounding.points, coverageHerbs, groundQuestion, pointLimit)
+                    }
+                    val groundedOk = readPoints.isNotEmpty() &&
+                        (!weakLocal || finalGrounding.bestScore >= SearchTuning.onlineExpandThreshold)
+                    if (groundedOk) {
+                        localTried = true
+                        val localText = LocalRephraser.rephrase(groundQuestion, readPoints) { partial ->
                             if (partial.isNotBlank()) h.onPartial(partial)
                         }
                         if (localText != null) {
                             reply = HerbAssistant.AssistantReply(localText, false)
                             localAnswered = true
-                        } else if (reply.text.contains("لم أجد") || reply.text.contains("لست متأكد")) {
-                            reply = HerbAssistant.AssistantReply(LocalRephraser.formatFallback(finalGrounding.points), false)
+                        } else if (reply.text.contains("\u0644\u0645 \u0623\u062c\u062f") || reply.text.contains("\u0644\u0633\u062a \u0645\u062a\u0623\u0643\u062f")) {
+                            reply = HerbAssistant.AssistantReply(LocalRephraser.formatFallback(readPoints), false)
                         }
                     }
                 } catch (e: CancellationException) {
@@ -168,7 +202,7 @@ object SemoPipeline {
                 } catch (e: Throwable) {
                     LocalLlmManager.release()
                 }
-                if (!localAnswered && showThinkingBubble) h.onLocalFailed()
+                if (localTried && !localAnswered) h.onLocalFailed()
             }
 
             var answeredFromWeb = false
@@ -335,11 +369,11 @@ object SemoPipeline {
                         HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
                     }
                 }
-                val groundedEnough = !finalGrounding.isEmpty && (!weakLocal || understoodLocally)
-                if (groundedEnough && !compareMode && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
+                val groundedEnough = !finalGrounding.isEmpty && (!weakLocal || understoodLocally || localTried)
+                if (groundedEnough && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
                     withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
                 ) {
-                    val points = finalGrounding.points
+                    val points = coverHerbs(finalGrounding.points, groundRestrict.orEmpty(), groundQuestion, MAX_LOCAL_POINTS)
                     val online = safeWeb { OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns) }
                     if (online != null && online.text.isNotBlank() &&
                         RephraseValidator.validate(online.text, points).ok

@@ -16,7 +16,7 @@ object LocalRephraser {
     const val IDLE_TIMEOUT_MS = 60_000L
     const val ABSOLUTE_TIMEOUT_MS = 420_000L
 
-    private const val MAX_POINTS = 8
+    private const val MAX_POINTS = 10
     private const val MAX_POINT_CHARS = 320
 
     const val SYSTEM_PROMPT =
