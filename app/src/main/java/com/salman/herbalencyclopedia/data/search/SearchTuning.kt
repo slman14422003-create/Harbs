@@ -16,7 +16,6 @@ object SearchTuning {
     const val DEFAULT_MIN_POINT_SCORE = 0.12
     const val DEFAULT_ONLINE_EXPAND_THRESHOLD = 0.20
     const val DEFAULT_MAX_POINTS = 5
-    const val DEFAULT_MIN_POINTS = 3
     const val DEFAULT_CACHE_SIZE = 50
 
     @Volatile var nameWeight = DEFAULT_NAME_WEIGHT

@@ -6,6 +6,7 @@ import com.salman.herbalencyclopedia.data.ai.local.LocalRephraser
 import com.salman.herbalencyclopedia.data.ai.local.RephraseValidator
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.search.GroundedPoint
 import com.salman.herbalencyclopedia.data.search.Grounding
 import com.salman.herbalencyclopedia.data.search.HybridSearch
 import com.salman.herbalencyclopedia.data.search.NameSuggester
@@ -61,6 +62,15 @@ object SemoPipeline {
         val focusHerbs: List<Herb>,
         val route: Route
     )
+
+    private suspend fun <T> safeWeb(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
 
     suspend fun run(r: Request, h: Hooks): Result {
         val question = r.question
@@ -175,7 +185,7 @@ object SemoPipeline {
                     HybridSearch.rank(effectiveQuestion, allHerbs, groundRestrict)
                 }
                 val understood = if (earlyGrounding.bestScore < SearchTuning.onlineExpandThreshold) {
-                    withContext(Dispatchers.IO) { OnlineAssistant.understandQuestion(question, known) }
+                    withContext(Dispatchers.IO) { safeWeb { OnlineAssistant.understandQuestion(question, known) } }
                 } else null
                 if (understood != null) {
                     val matchedHerbs = understood.herbs.mapNotNull { m ->
@@ -208,7 +218,7 @@ object SemoPipeline {
                 }
 
               if (!understoodLocally) {
-                val lookup = withContext(Dispatchers.IO) { OnlineAssistant.lookupHerb(question, known) }
+                val lookup = withContext(Dispatchers.IO) { safeWeb { OnlineAssistant.lookupHerb(question, known) } }
                 when (lookup) {
                     is OnlineAssistant.WebLookup.Found -> {
                         val matched = lookup.existingMatch?.let { m ->
@@ -264,8 +274,10 @@ object SemoPipeline {
                                 HybridSearch.rank(effectiveQuestion, allHerbs, null)
                             }
                             if (!generalGrounding.isEmpty) {
-                                val general = OnlineAssistant.answerGrounded(question, generalGrounding.points, priorTurns)
-                                if (general != null && general.text.isNotBlank()) {
+                                val general = safeWeb { OnlineAssistant.answerGrounded(question, generalGrounding.points, priorTurns) }
+                                if (general != null && general.text.isNotBlank() &&
+                                    RephraseValidator.validate(general.text, generalGrounding.points).ok
+                                ) {
                                     reply = general
                                     answeredFromWeb = true
                                 }
@@ -328,7 +340,7 @@ object SemoPipeline {
                     withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
                 ) {
                     val points = finalGrounding.points
-                    val online = OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns)
+                    val online = safeWeb { OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns) }
                     if (online != null && online.text.isNotBlank() &&
                         RephraseValidator.validate(online.text, points).ok
                     ) {
