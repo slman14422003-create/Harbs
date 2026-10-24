@@ -28,6 +28,8 @@ import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.model.UnansweredQuestion
+import com.salman.herbalencyclopedia.data.model.WebHerb
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.salman.herbalencyclopedia.ui.util.tr
@@ -68,6 +70,7 @@ fun AdminToolsScreen(
     // شاشة كاملة خاصة بها بدل الظهور دوماً مدموجتين هنا.
     onOpenTrainedCases: () -> Unit = {},
     onOpenSemoLearning: () -> Unit = {},
+    onOpenSemoWeb: () -> Unit = {},
     // ── الوضع الذكي عبر الإنترنت (نموذج Gemini المجاني من Google، بلا بطاقة
     // ائتمان) — راجع توثيق AiConfig.onlineEnabled في HerbAssistant.kt
     // وOnlineAssistant.kt لتفاصيل الآلية. ──
@@ -255,6 +258,7 @@ fun AdminToolsScreen(
                 )
             }
             item { AdminButton(Icons.Filled.School, "الحالات المدرَّبة", "مرادفات وحالات (سؤال ← رد) يعلّمها المطوّر لسيمو يدوياً", onOpenTrainedCases) }
+            item { AdminButton(Icons.Filled.Language, "معرفة سيمو من الإنترنت", "أعشاب بحث عنها سيمو في النت للمراجعة والاعتماد، والأسئلة التي لم يجد لها جواباً", onOpenSemoWeb) }
             item { AdminButton(Icons.Filled.AutoAwesome, "تعلّم سيمو الذاتي", "مراجعة الحالات التي جمعها سيمو تلقائياً من تقييمات المستخدمين", onOpenSemoLearning) }
             item {
                 AiOnlineDevTools(
@@ -649,6 +653,80 @@ fun SemoTrainedCasesScreen(
  * أعلاه، تحتوي فقط بطاقة AiSelfLearningDevTools بدل دمجها ضمن قائمة أدوات
  * الإدارة الطويلة.
  */
+/**
+ * مراجعة المطوّر لما تعلّمه سيمو من الإنترنت:
+ *  - أعشاب غير موجودة بالموسوعة بحث عنها Gemini (بحالة "غير معتمد" حتى تراجعها).
+ *    "إضافة للموسوعة" تنقلها كعشبة حقيقية (بلا فئة، يمكن تعديلها لاحقاً) وتحذف السجل المؤقت.
+ *  - أسماء بديلة لأعشاب موجودة (تلقائية، للحذف فقط إن كانت خاطئة).
+ *  - أسئلة لم يجد لها سيمو جواباً، مرتّبة بعدد التكرار: دليلك لما ينقص الموسوعة.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SemoWebKnowledgeScreen(
+    onBack: () -> Unit,
+    webHerbs: List<WebHerb>,
+    unanswered: List<UnansweredQuestion>,
+    onPromote: (WebHerb) -> Unit,
+    onApprove: (String) -> Unit,
+    onDeleteWebHerb: (String) -> Unit,
+    onDeleteUnanswered: (String) -> Unit
+) {
+    val newHerbs = webHerbs.filter { !it.isAliasOnly }
+    val aliases = webHerbs.filter { it.isAliasOnly }
+    Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        topBar = { GlassTopBar(title = { Text(tr("معرفة سيمو من الإنترنت")) }, navigationIcon = { GlassIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("رجوع")) } }) }
+    ) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text(tr("أعشاب تعلّمها سيمو (${newHerbs.size})"), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+            if (newHerbs.isEmpty()) item { Text(tr("لا توجد أعشاب بانتظار المراجعة."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            items(newHerbs, key = { "h_" + it.id }) { w ->
+                Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(w.allNames.joinToString(" / ") + if (w.latinName.isNotBlank()) " (" + w.latinName + ")" else "", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text(
+                            (if (w.approved) tr("معتمدة") else tr("غير معتمدة")) + " • " + (if (w.grounded) tr("من بحث إنترنت حيّ") else tr("من معرفة النموذج بلا بحث")),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (w.approved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                        if (w.benefits.isNotBlank()) Text(tr("الفوائد: ") + w.benefits, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                        if (w.warnings.isNotBlank()) Text(tr("التحذيرات: ") + w.warnings, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { onPromote(w) }) { Text(tr("إضافة للموسوعة")) }
+                            if (!w.approved) TextButton(onClick = { onApprove(w.id) }) { Text(tr("اعتماد فقط")) }
+                            TextButton(onClick = { onDeleteWebHerb(w.id) }) { Text(tr("حذف"), color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+            if (aliases.isNotEmpty()) {
+                item { Text(tr("أسماء بديلة تعلّمها (${aliases.size})"), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+                items(aliases, key = { "a_" + it.id }) { w ->
+                    Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(w.allNames.joinToString(" / ") + "  ←  " + w.aliasOf, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            IconButton(onClick = { onDeleteWebHerb(w.id) }) { Icon(Icons.Filled.Delete, tr("حذف"), tint = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(8.dp)); Text(tr("أسئلة بلا جواب (${unanswered.size})"), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+            if (unanswered.isEmpty()) item { Text(tr("لا توجد أسئلة مسجَّلة بعد."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            items(unanswered, key = { "u_" + it.id }) { u ->
+                Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(u.question, style = MaterialTheme.typography.bodyMedium)
+                            Text("×" + u.count, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { onDeleteUnanswered(u.id) }) { Icon(Icons.Filled.Delete, tr("حذف"), tint = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SemoSelfLearningScreen(

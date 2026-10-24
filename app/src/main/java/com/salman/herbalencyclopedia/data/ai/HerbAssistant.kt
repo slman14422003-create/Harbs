@@ -1022,7 +1022,7 @@ object HerbAssistant {
      * الذاتي من التقييمات مفيداً فعلياً لصياغات لاحقة مشابهة معنوياً لا
      * حرفياً فقط.
      */
-    private fun matchTrainedExample(question: String): String? {
+    private fun matchTrainedExample(question: String, allowAuto: Boolean = true): String? {
         val qWords = richWordsOf(question)
         if (qWords.isEmpty()) return null
 
@@ -1034,7 +1034,7 @@ object HerbAssistant {
         }
         if (bestManualScore >= AiConfig.trainedMatchThreshold) return bestManual
 
-        if (!AiConfig.autoLearnEnabled || AiConfig.autoLearnedExamples.isEmpty()) return null
+        if (!allowAuto || !AiConfig.autoLearnEnabled || AiConfig.autoLearnedExamples.isEmpty()) return null
         var bestAuto: String? = null
         var bestAutoScore = 0.0
         exampleWords(AiConfig.autoLearnedExamples).forEach { (example, words) ->
@@ -1760,7 +1760,12 @@ object HerbAssistant {
         // لم تكن قد حُمِّلت بعد من Firestore (أو كانت فارغة لأي سبب مؤقت) —
         // خلل معماري يجعل سؤالاً بسيطاً مثل "كيفك" يعتمد خطأً على بيانات لا
         // علاقة لها به إطلاقاً.
-        matchTrainedExample(question)?.let { return AssistantReply(it, false) }
+        // إصلاح دقة: الحالات "المتعلَّمة ذاتياً" (من تقييمات المستخدمين) كانت تتقدّم على
+        // بيانات الموسوعة نفسها، فجواب خاطئ واحد مُخزَّن لسؤال مشابه كان يطغى على
+        // معلومات العشبة الحقيقية. الآن لا تُستخدم إلا في الأسئلة العامة التي لا تسمّي
+        // عشبة موجودة في الموسوعة؛ أما التدريب اليدوي للمطوّر فيبقى له الأولوية دوماً.
+        val autoAllowed = herbs.size > 3 && resolveHerbs(question, herbs).herbs.isEmpty()
+        matchTrainedExample(question, autoAllowed)?.let { return AssistantReply(it, false) }
 
         // تدريب سيمو الافتتاحي (أكثر من 500 صياغة محادثة، انظر [ConversationalSeed])
         // يأتي بعد تدريب المطوّر مباشرة وقبل أي منطق آخر: يغطي التحية والشكر
@@ -2376,6 +2381,57 @@ object HerbAssistant {
      *   ([coreWordsOf]) بعتبة شبه منعدمة — آخر محاولة ممكنة قبل الاعتراف
      *   الصريح بعدم توفّر إجابة (عبر [fallbackHelp]).
      */
+    // ═══ أدوات البحث الذكي المحلي-أولاً (تستعملها SemoAssistantScreen) ═══
+
+    /** هل يطابق السؤال حالة مدرَّبة (يدوية أو ذاتية)؟ يستعمله المسار الأونلاين لتفادي الاتصال بلا داعٍ. */
+    fun hasTrainedMatch(question: String): Boolean = matchTrainedExample(question) != null
+
+    /** هل السؤال حساس (أزمة نفسية/خطر)؟ هذه تبقى محلية دوماً ولا تُرسَل لأي بحث إنترنت. */
+    fun isSafetyCritical(question: String): Boolean = crisisReply(normalize(question)) != null
+
+    /**
+     * أقوى درجة تطابق (0..1) يجدها البحث المحلي لسؤال حرّ في أعشاب/خلطات الموسوعة.
+     * 0.0 = لا شيء. تُقارَن بـ[isLocalAnswerStrong] لتقرير هل نكتفي بالموسوعة أم نبحث في الإنترنت.
+     */
+    fun localSearchStrength(question: String, herbs: List<Herb>, blends: List<Blend> = emptyList()): Double {
+        if (herbs.isEmpty() && blends.isEmpty()) return 0.0
+        val index = corpusIndexFor(herbs, blends)
+        val qWords = analyzeQuestion(question, index)
+        if (qWords.isEmpty()) return 0.0
+        val hits = gatherCandidates(qWords, herbs, index, AiConfig.searchThreshold)
+        val blendHits = gatherBlendCandidates(qWords, blends, index, AiConfig.searchThreshold)
+        return maxOf(hits.maxOfOrNull { it.score } ?: 0.0, blendHits.maxOfOrNull { it.score } ?: 0.0)
+    }
+
+    fun isLocalAnswerStrong(strength: Double): Boolean = strength >= AiConfig.searchThreshold * 2.2
+
+    /**
+     * هل يبدو السؤال استعلاماً عن عشبة محدّدة (فائدة/استخدام/أمان/مقارنة...) وليس
+     * طلب اقتراح عام؟ إن كان كذلك ولم تُحَلّ أي عشبة محلياً، فالأرجح أن العشبة غير مسجّلة
+     * في الموسوعة — فيستحق السؤال بحثاً في الإنترنت حتى لو وجد البحث المحلي نقاطاً ضعيفة عامة.
+     */
+    fun looksLikeHerbLookup(question: String): Boolean {
+        val qNorm = normalize(question)
+        if (qNorm.isBlank() || isSuggestionIntent(qNorm)) return false
+        return rankedIntents(qNorm).isNotEmpty()
+    }
+
+    /**
+     * أكثر [limit] أعشاب صلة بالسؤال (لا "أول N عشبة" عشوائياً كما كان يُرسَل لـGemini سابقاً،
+     * فكانت أي عشبة بعد الـ150 الأولى تضيع كلياً من سياق الإجابة).
+     */
+    fun topRelevantHerbs(question: String, herbs: List<Herb>, blends: List<Blend> = emptyList(), limit: Int = 12): List<Herb> {
+        if (herbs.size <= limit) return herbs
+        val index = corpusIndexFor(herbs, blends)
+        val qWords = analyzeQuestion(question, index)
+        if (qWords.isEmpty()) return herbs.take(limit)
+        val hits = gatherCandidates(qWords, herbs, index, 0.02)
+        return hits.groupBy { it.herb }.entries
+            .sortedByDescending { e -> e.value.maxOf { it.score } }
+            .take(limit)
+            .map { it.key }
+    }
+
     private fun buildGeneralSearchAnswer(question: String, herbs: List<Herb>, blends: List<Blend> = emptyList()): Pair<String, Boolean> {
         val index = corpusIndexFor(herbs, blends)
         val qWords = analyzeQuestion(question, index)

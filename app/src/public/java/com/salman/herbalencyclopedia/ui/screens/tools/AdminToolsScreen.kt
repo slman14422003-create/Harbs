@@ -6,6 +6,8 @@ import com.salman.herbalencyclopedia.data.ai.AiConfig
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.model.UnansweredQuestion
+import com.salman.herbalencyclopedia.data.model.WebHerb
 
 // نسخة "public" — راجع تعليق AdminListScreen.kt (مجلد ui/screens/admin) للتفاصيل
 // الكاملة. نفس التوقيع تماماً (بنفس القيم الافتراضية) حتى يبقى استدعاء هذه
@@ -36,6 +38,7 @@ fun AdminToolsScreen(
     onResetAiSettings: () -> Unit = {},
     onOpenTrainedCases: () -> Unit = {},
     onOpenSemoLearning: () -> Unit = {},
+    onOpenSemoWeb: () -> Unit = {},
     aiOnlineEnabled: Boolean = AiConfig.defaultOnlineEnabled,
     aiOnlineApiKey: String = "",
     aiOnlineModel: String = AiConfig.defaultOnlineModel,
@@ -93,6 +96,19 @@ fun SemoSelfLearningScreen(
     onAutoLearnEnabledChange: (Boolean) -> Unit,
     onDemoteLearnedExample: (String) -> Unit,
     onPromoteToTrained: (TrainedExample) -> Unit
+) {
+    LaunchedEffect(Unit) { onBack() }
+}
+
+@Composable
+fun SemoWebKnowledgeScreen(
+    onBack: () -> Unit,
+    webHerbs: List<WebHerb>,
+    unanswered: List<UnansweredQuestion>,
+    onPromote: (WebHerb) -> Unit,
+    onApprove: (String) -> Unit,
+    onDeleteWebHerb: (String) -> Unit,
+    onDeleteUnanswered: (String) -> Unit
 ) {
     LaunchedEffect(Unit) { onBack() }
 }

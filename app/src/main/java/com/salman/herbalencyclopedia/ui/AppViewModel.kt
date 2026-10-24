@@ -1,5 +1,7 @@
 package com.salman.herbalencyclopedia.ui
 
+import com.salman.herbalencyclopedia.data.model.UnansweredQuestion
+import com.salman.herbalencyclopedia.data.model.WebHerb
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -124,6 +126,47 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     val favoriteIds: StateFlow<Set<String>> = container.preferencesRepository.favoriteIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    /**
+     * أعشاب/أسماء بديلة تعلّمها سيمو من الإنترنت (مخزَّنة في Firestore مع كاش محلي دائم،
+     * فتبقى متاحة بلا اتصال). تُمرَّر لشاشة سيمو فتُدمَج مع الموسوعة محلياً.
+     */
+    val webHerbs: StateFlow<List<WebHerb>> = container.semoWebHerbRepository.observeAll()
+        .catch { /* انتهازي: فشل الشبكة لا يوقف سيمو */ }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun contributeWebHerb(herb: WebHerb) {
+        viewModelScope.launch { container.semoWebHerbRepository.contribute(herb) }
+    }
+
+    fun logUnansweredQuestion(question: String) {
+        viewModelScope.launch { container.semoWebHerbRepository.logUnanswered(question) }
+    }
+
+    // ── للمطوّر (القواعد ترفضها لغيره) ──
+    val unansweredQuestions: StateFlow<List<UnansweredQuestion>> =
+        container.semoWebHerbRepository.observeUnanswered()
+            .catch { }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** ينقل عشبة الإنترنت إلى الموسوعة الحقيقية (بلا وسم التحذير، بلا فئة) ثم يحذف السجل المؤقت. */
+    fun promoteWebHerb(web: WebHerb, onDone: (Boolean, String?) -> Unit) {
+        val herb = web.copy(approved = true).toHerb()
+        if (herb == null) { onDone(false, null); return }
+        viewModelScope.launch {
+            try {
+                container.herbRepository.addHerb(herb.copy(id = ""))
+                container.semoWebHerbRepository.delete(web.id)
+                onDone(true, null)
+            } catch (e: Exception) {
+                onDone(false, HerbRepository.describeError(e))
+            }
+        }
+    }
+
+    fun approveWebHerb(id: String) { viewModelScope.launch { container.semoWebHerbRepository.approve(id) } }
+    fun deleteWebHerb(id: String) { viewModelScope.launch { container.semoWebHerbRepository.delete(id) } }
+    fun deleteUnanswered(id: String) { viewModelScope.launch { container.semoWebHerbRepository.deleteUnanswered(id) } }
 
     /** لغة واجهة التطبيق الحالية (راجع [AppLanguage] وSettingsScreen). */
     val appLanguage: StateFlow<AppLanguage> = container.preferencesRepository.appLanguage

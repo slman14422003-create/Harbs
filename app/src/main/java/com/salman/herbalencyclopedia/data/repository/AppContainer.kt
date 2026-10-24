@@ -38,6 +38,8 @@ class AppContainer(context: Context) {
     // مفتوحة للجميع، كتابة محمية للمطوّر حصراً (راجع firestore.rules
     // وSemoTrainedRepository وAppViewModel.init).
     val semoTrainedRepository: SemoTrainedRepository by lazy { SemoTrainedRepository() }
+    // معرفة سيمو المكتسبة من الإنترنت (أعشاب جديدة/أسماء بديلة/أسئلة بلا جواب).
+    val semoWebHerbRepository: SemoWebHerbRepository by lazy { SemoWebHerbRepository() }
     // ترجمة بيانات الأعشاب/التصنيفات/الخلطات إلى الإنجليزية عبر واجهة جوجل
     // المجانية، مع تخزين مؤقت دائم — راجع AppViewModel.translateHerbs وما شابه.
     val translationRepository: TranslationRepository by lazy {

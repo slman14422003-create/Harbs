@@ -48,6 +48,7 @@ import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.ai.hasActiveInternetConnection
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.model.WebHerb
 import com.salman.herbalencyclopedia.ui.components.GlassIconButton
 import com.salman.herbalencyclopedia.ui.components.GlassTopBar
 import com.salman.herbalencyclopedia.ui.theme.AppMotion
@@ -125,8 +126,14 @@ fun SemoAssistantScreen(
     // (fire-and-forget) إلى مجموعة "semo_learned" المشتركة على Firestore
     // (انظر AppViewModel.contributeSemoLearning/demoteSemoLearning) كي
     // تستفيد منها بقية الأجهزة دون تعلّمها من الصفر. ──
-    onFeedbackRecorded: (question: String, answer: String, helpful: Boolean) -> Unit = { _, _, _ -> }
+    onFeedbackRecorded: (question: String, answer: String, helpful: Boolean) -> Unit = { _, _, _ -> },
+    // ── معرفة الإنترنت: أعشاب/أسماء بديلة تعلّمها سيمو سابقاً (تُدمَج بالموسوعة محلياً)، وإشعارات
+    // تعلّم عشبة جديدة أو سؤال بلا جواب (تُرفَع لـFirestore عبر AppViewModel). ──
+    webHerbs: List<WebHerb> = emptyList(),
+    onWebHerbLearned: (WebHerb) -> Unit = {},
+    onUnanswered: (String) -> Unit = {}
 ) {
+    val allHerbs = remember(herbs, webHerbs) { herbs + webHerbs.mapNotNull { it.toHerb() } }
     var attachedIds by remember { mutableStateOf<List<String>>(emptyList()) }
     val attached = attachedIds.mapNotNull { id -> herbs.firstOrNull { it.id == id } }
     var showAttachPicker by remember { mutableStateOf(false) }
@@ -177,33 +184,26 @@ fun SemoAssistantScreen(
                 thinkingMessageId = placeholder.id
                 messages = messages + placeholder
             }
+            // ═══ المسار الجديد: الموسوعة أولاً، ثم الإنترنت لتعليم سيمو ═══
+            // ١) كل جواب يُبنى أولاً محلياً من الموسوعة (مع أعشاب الإنترنت التي تعلّمها سيمو سابقاً).
+            // ٢) فقط إن لم تُوجد العشبة محلياً (أو كان التطابق المحلي ضعيفاً) والاتصال متاح،
+            //    يبحث Gemini في الإنترنت، فتُحفَظ العشبة في "semo_web_herbs" وتصير متاحة أوفلاين.
+            // ٣) لا يُحفَظ أي جواب من Gemini كحالة مدرَّبة ذاتياً بعد الآن (كان يلوّث الموسوعة المشتركة).
+            val effectiveQuestion = withContext(Dispatchers.Default) {
+                val extra = webHerbs.filter { it.isAliasOnly }
+                    .filter { w -> w.allNames.any { n -> n.length >= 3 && question.contains(n, ignoreCase = true) } }
+                    .map { it.aliasOf }.distinct()
+                if (extra.isEmpty()) question else question + " " + extra.joinToString(" ")
+            }
 
-            // لا مقارنة أو استعراض تفصيلي إلا بطلب واضح: إما بإرفاق عشبة أو
-            // أكثر يدوياً، أو بذكر اسمها صراحة داخل نص السؤال. غير ذلك يبقى
-            // سيمو يبحث بحرية في كامل الموسوعة (وضع محادثة عامة).
-            //
-            // كان استدعاء [HerbAssistant] بأكمله (تحليل نص + مسح كل حقول كل
-            // الأعشاب والخلطات + حساب تشابه موزون لكل نقطة) يعمل مباشرة على
-            // نطاق rememberCoroutineScope الافتراضي، وهو مرتبط بخيط الواجهة
-            // الرئيسي (Dispatchers.Main.immediate) — أي أن كل هذا الحساب
-            // الثقيل كان يُنفَّذ فعلياً على خيط الواجهة نفسه، فيُجمِّد الرسوم
-            // المتحركة (نبض "سيمو يكتب…"، تمرير المحادثة) لحظياً مع كل رسالة
-            // على موسوعة كبيرة. withContext(Dispatchers.Default) ينقل الحساب
-            // فقط إلى خيط خلفية مخصَّص للمعالجة الثقيلة، ويعود تلقائياً لخيط
-            // الواجهة بعد انتهائه لتحديث الحالة (messages) بأمان.
             val mentioned = if (attached.isEmpty()) {
-                withContext(Dispatchers.Default) { HerbAssistant.relevantHerbs(question, herbs) }
+                withContext(Dispatchers.Default) { HerbAssistant.relevantHerbs(effectiveQuestion, allHerbs) }
             } else emptyList()
             val hasExplicitHerb = attached.isNotEmpty() || mentioned.isNotEmpty()
 
-            // ── ذاكرة المحادثة: لا سؤال فيه اسم عشبة صريح، لكن سؤال متابعة
-            // واضح (انظر HerbAssistant.isFollowUpQuestion)، وعندنا فعلاً
-            // عشبة/أعشاب "محور تركيز" محفوظة من رسالة سابقة؟ عندها نعيد
-            // استخدامها بدل السقوط في بحث عام بكل الموسوعة. تُحسب فقط لأسئلة
-            // تحتاج بحثاً فعلياً (showThinkingBubble) حتى لا تُخطف تحية أو
-            // شكر بمنطق المتابعة.
+            // سؤال متابعة قصير دون ذكر العشبة ("طيب شو أضرارها؟") يعيد استخدام آخر عشبة تحدّثنا عنها.
             val useFollowUp = showThinkingBubble && !hasExplicitHerb && focusHerbs.isNotEmpty() &&
-                withContext(Dispatchers.Default) { HerbAssistant.isFollowUpQuestion(question) }
+                withContext(Dispatchers.Default) { HerbAssistant.isFollowUpQuestion(effectiveQuestion) }
 
             val contextHerbs: List<Herb>
             val contextBlends: List<Blend>
@@ -212,14 +212,9 @@ fun SemoAssistantScreen(
                 attached.isNotEmpty() -> { contextHerbs = attached; contextBlends = emptyList(); allowCompare = true }
                 mentioned.isNotEmpty() -> { contextHerbs = mentioned; contextBlends = emptyList(); allowCompare = true }
                 useFollowUp -> { contextHerbs = focusHerbs; contextBlends = emptyList(); allowCompare = true }
-                else -> { contextHerbs = herbs; contextBlends = blends; allowCompare = false }
+                else -> { contextHerbs = allHerbs; contextBlends = blends; allowCompare = false }
             }
 
-            // تحديث/تصفير "محور التركيز": فقط لأسئلة تحتاج بحثاً فعلياً، حتى
-            // لا تمحو تحية أو شكر عابر ذاكرة عشبة كانت قيد النقاش قبلها.
-            // سؤال بعشبة صريحة (إرفاق أو ذكر اسم) يعيّن التركيز الجديد؛ سؤال
-            // متابعة يُبقيه كما هو؛ أي سؤال آخر (عام كلياً، بلا عشبة ولا
-            // متابعة) يعني انتقال الحديث فعلياً لموضوع جديد فيُصفَّر التركيز.
             if (showThinkingBubble) {
                 focusHerbs = when {
                     hasExplicitHerb -> contextHerbs
@@ -228,31 +223,96 @@ fun SemoAssistantScreen(
                 }
             }
 
-            // ── الوضع الذكي عبر الإنترنت (Gemini المجاني، راجع OnlineAssistant.kt
-            // وتوثيق AiConfig.onlineEnabled) — يُحاوَل فقط للأسئلة التي تحتاج
-            // بحثاً فعلياً أصلاً (showThinkingBubble)؛ الردود الفورية (ترحيب/
-            // شكر/حالة مدرَّبة) تبقى محلية دوماً بلا أي استثناء لأنها أسرع
-            // وأدق من أي استدعاء شبكة لها أصلاً. الفحص هنا (تفعيل + مفتاح +
-            // اتصال إنترنت فعلي عبر hasActiveInternetConnection) يسبق أي
-            // محاولة اتصال، فلا يوجد أي تأخير أو فرق ملحوظ حين تكون هذه
-            // الشروط غير متوفرة — يسقط السؤال مباشرة لنفس المسار المحلي
-            // المعتاد أدناه، تماماً كما كان قبل هذه الإضافة تماماً.
-            val onlineReply = if (showThinkingBubble && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank()) {
-                val online = withContext(Dispatchers.IO) {
-                    if (hasActiveInternetConnection(context)) {
-                        OnlineAssistant.answer(question, contextHerbs, contextBlends, allowCompare)
-                    } else null
-                }
-                online
-            } else null
-
-            val reply = onlineReply ?: withContext(Dispatchers.Default) {
-                HerbAssistant.answerDetailed(question, contextHerbs, allowCompare, contextBlends)
+            // الجواب المحلي أولاً (من الموسوعة مباشرة).
+            var reply = withContext(Dispatchers.Default) {
+                HerbAssistant.answerDetailed(effectiveQuestion, contextHerbs, allowCompare, contextBlends)
             }
 
-            // إن كانت فقاعة "أفكّر" معروضة، تُستبدَل هي نفسها بالإجابة النهائية
-            // (بنفس المُعرِّف id، فلا يهتز ترتيب القائمة ولا يبدو الأمر كرسالتين
-            // منفصلتين)؛ غير ذلك (رد فوري بلا تفكير) تُضاف الإجابة كرسالة عادية.
+            // هل العشبة غير موجودة محلياً؟ (لا اسم عشبة ولا متابعة، والتطابق ضعيف أو السؤال يبدو استعلام عشبة)
+            var weakLocal = false
+            var shouldSearchWeb = false
+            if (showThinkingBubble && !hasExplicitHerb && !useFollowUp) {
+                val flags = withContext(Dispatchers.Default) {
+                    if (HerbAssistant.hasTrainedMatch(effectiveQuestion) || HerbAssistant.isSafetyCritical(question)) {
+                        false to false
+                    } else {
+                        val strong = HerbAssistant.isLocalAnswerStrong(
+                            HerbAssistant.localSearchStrength(effectiveQuestion, allHerbs, blends)
+                        )
+                        (!strong) to (!strong || HerbAssistant.looksLikeHerbLookup(effectiveQuestion))
+                    }
+                }
+                weakLocal = flags.first
+                shouldSearchWeb = flags.second
+            }
+
+            var answeredFromWeb = false
+            if (shouldSearchWeb && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
+                withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+            ) {
+                val known = allHerbs.map { it.name }
+                val lookup = withContext(Dispatchers.IO) { OnlineAssistant.lookupHerb(question, known) }
+                when (lookup) {
+                    is OnlineAssistant.WebLookup.Found -> {
+                        val matched = lookup.existingMatch?.let { m ->
+                            allHerbs.firstOrNull { it.name.trim().equals(m.trim(), ignoreCase = true) }
+                        }
+                        if (matched != null) {
+                            // الاسم المسؤول عنه هو اسم بديل لعشبة موجودة: يتعلّمه سيمو ويجيب من الموسوعة مباشرة.
+                            val aliasNames = (listOf(lookup.herb.name) + lookup.herb.aliases)
+                            onWebHerbLearned(
+                                WebHerb(
+                                    id = OnlineAssistant.webHerbId("alias_" + lookup.herb.name),
+                                    name = lookup.herb.name,
+                                    aliases = aliasNames.drop(1),
+                                    aliasOf = matched.name
+                                )
+                            )
+                            focusHerbs = listOf(matched)
+                            reply = withContext(Dispatchers.Default) {
+                                HerbAssistant.answerDetailed(question, listOf(matched), true, emptyList())
+                            }
+                            answeredFromWeb = true
+                        } else {
+                            val learned = lookup.herb
+                            val asHerb = learned.toHerb()
+                            if (asHerb != null) {
+                                onWebHerbLearned(learned)
+                                focusHerbs = listOf(asHerb)
+                                val fromWebHerb = withContext(Dispatchers.Default) {
+                                    HerbAssistant.answerDetailed(question, listOf(asHerb), true, emptyList())
+                                }
+                                reply = HerbAssistant.AssistantReply(
+                                    "🌐 لم أجد «${learned.name}» في الموسوعة، فبحثت عنها في الإنترنت وحفظتها " +
+                                        "عندي (بانتظار مراجعة المطوّر):\n\n" + fromWebHerb.text,
+                                    false
+                                )
+                                answeredFromWeb = true
+                            }
+                        }
+                    }
+                    OnlineAssistant.WebLookup.NotHerb -> {
+                        // ليست عشبة محدّدة. إن كان الجواب المحلي ضعيفاً فقط: Gemini يجيب من أقرب أعشاب الموسوعة.
+                        if (weakLocal) {
+                            val nearest = withContext(Dispatchers.Default) {
+                                HerbAssistant.topRelevantHerbs(effectiveQuestion, allHerbs, blends)
+                            }
+                            val general = withContext(Dispatchers.IO) {
+                                OnlineAssistant.answer(question, nearest, blends.take(20), false)
+                            }
+                            if (general != null && general.text.isNotBlank()) {
+                                reply = general
+                                answeredFromWeb = true
+                            }
+                        }
+                    }
+                    null -> Unit // فشل الاتصال: يبقى الجواب المحلي بلا أي رسالة خطأ.
+                }
+            }
+
+            // سؤال لم نجد له جواباً لا محلياً ولا عبر الإنترنت: يُسجَّل للمطوّر ليعرف ما ينقص الموسوعة.
+            if (weakLocal && !answeredFromWeb) onUnanswered(question)
+
             messages = if (thinkingMessageId != null) {
                 messages.map { msg ->
                     if (msg.id == thinkingMessageId) {
@@ -273,23 +333,6 @@ fun SemoAssistantScreen(
                 )
             }
             isThinking = false
-
-            // ── تعلّم تلقائي من كل رد ناجح عبر الإنترنت (بلا حاجة لتقييم 👍
-            // يدوي من المستخدم) — بطلب صريح: "من هلا وطالع يتعلم بشكل تلقائي
-            // الأجوبة من اللي يسألونه إذا في نت". يعيد استخدام نفس مسار
-            // [HerbAssistant.recordFeedback] (helpful=true) الذي كان يعمل
-            // فقط بعد 👍 يدوي على رد محلي — فيستفيد تلقائياً من نفس فحص
-            // التكرار الدلالي (jaccard) وسقف العدد الأقصى وخانة تفعيل/تعطيل
-            // التعلّم الذاتي الموجودة أصلاً، دون الحاجة لأي تعليم يدوي. يُرفع
-            // أيضاً لطبقة المزامنة المشتركة عبر onFeedbackRecorded (نفس آلية
-            // التقييم اليدوي بالضبط) كي تستفيد منه بقية الأجهزة أيضاً.
-            if (onlineReply != null && onlineReply.text.isNotBlank()) {
-                val updated = withContext(Dispatchers.Default) {
-                    HerbAssistant.recordFeedback(question, onlineReply.text, true)
-                }
-                onAutoLearnedExamplesChange(updated)
-                onFeedbackRecorded(question, onlineReply.text, true)
-            }
         }
     }
 

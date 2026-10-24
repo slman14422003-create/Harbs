@@ -28,6 +28,7 @@ sealed class Screen(val route: String) {
     // مدمجتين مع بقية الأدوات. ──
     data object AdminTrainedCases : Screen("admin/trained_cases")
     data object AdminSemoLearning : Screen("admin/semo_learning")
+    data object AdminSemoWeb : Screen("admin/semo_web")
 
     // ── الخلطات (Blends) ──────────────────────────────────────────────
     data object Blends : Screen("blends")

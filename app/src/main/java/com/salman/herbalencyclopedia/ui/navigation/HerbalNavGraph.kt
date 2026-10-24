@@ -69,6 +69,7 @@ fun HerbalNavGraph(
     val smoothMotionAllowed = rememberSmoothMotionAllowed()
     val uiState by appViewModel.uiState.collectAsState()
     val favoriteIds by appViewModel.favoriteIds.collectAsState()
+    val webHerbsState by appViewModel.webHerbs.collectAsState()
     val darkMode by preferencesRepository.darkMode.collectAsState(initial = null)
     // null = لم تُقرأ بعد من DataStore. نتعامل معها كـ "لم يوافق بعد" (نفس
     // معاملة false) لتفادي أي وميض للشاشة الرئيسية قبل عرض شاشة الترحيب.
@@ -353,7 +354,11 @@ fun HerbalNavGraph(
                             onFeedbackRecorded = { question, answer, helpful ->
                                 if (helpful) appViewModel.contributeSemoLearning(question, answer)
                                 else appViewModel.demoteSemoLearning(question)
-                            }
+                            },
+                            // معرفة الإنترنت: أعشاب تعلّمها سيمو + إشعارات تعلّم/سؤال بلا جواب.
+                            webHerbs = webHerbsState,
+                            onWebHerbLearned = { appViewModel.contributeWebHerb(it) },
+                            onUnanswered = { appViewModel.logUnansweredQuestion(it) }
                             // ملاحظة: لا حاجة لتمرير إعدادات الوضع الذكي عبر
                             // الإنترنت (aiOnlineEnabled/aiOnlineApiKey) هنا
                             // صراحة — SemoAssistantScreen يقرأها مباشرة من
@@ -437,6 +442,7 @@ fun HerbalNavGraph(
                         onResetAiSettings = { scope.launch { preferencesRepository.resetAiSettings() } },
                         onOpenTrainedCases = { navController.navigate(Screen.AdminTrainedCases.route) },
                         onOpenSemoLearning = { navController.navigate(Screen.AdminSemoLearning.route) },
+                        onOpenSemoWeb = { navController.navigate(Screen.AdminSemoWeb.route) },
                         aiOnlineEnabled = aiOnlineEnabled,
                         aiOnlineApiKey = aiOnlineApiKey,
                         aiOnlineModel = aiOnlineModel,
@@ -494,6 +500,20 @@ fun HerbalNavGraph(
                                 appViewModel.publishTrainedExamples(list)
                             },
                             onTrainedThresholdChange = { v -> scope.launch { preferencesRepository.setAiTrainedThreshold(v) } }
+                        )
+                    }
+                }
+                composable(Screen.AdminSemoWeb.route) {
+                    if (appViewModel.isAdmin) {
+                        val unansweredList by appViewModel.unansweredQuestions.collectAsState()
+                        com.salman.herbalencyclopedia.ui.screens.tools.SemoWebKnowledgeScreen(
+                            onBack = { navController.popBackStack() },
+                            webHerbs = webHerbsState,
+                            unanswered = unansweredList,
+                            onPromote = { w -> appViewModel.promoteWebHerb(w) { _, _ -> } },
+                            onApprove = { id -> appViewModel.approveWebHerb(id) },
+                            onDeleteWebHerb = { id -> appViewModel.deleteWebHerb(id) },
+                            onDeleteUnanswered = { id -> appViewModel.deleteUnanswered(id) }
                         )
                     }
                 }

@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.model.WebHerb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -174,6 +175,12 @@ object OnlineAssistant {
         blends: List<Blend>,
         allowCompare: Boolean
     ): String {
+        val model = AiConfig.onlineModel.trim().ifBlank { AiConfig.defaultOnlineModel }
+        return postBody(buildRequestBody(question, herbs, blends, allowCompare, model))
+    }
+
+    /** يرسل جسم طلب جاهز إلى Gemini (مباشرة أو عبر البروكسي) ويعيد الرد الخام. */
+    private fun postBody(body: JSONObject): String {
         val apiKey = AiConfig.onlineApiKey.trim()
         val model = AiConfig.onlineModel.trim().ifBlank { AiConfig.defaultOnlineModel }
         require(apiKey.isNotBlank()) { "مفتاح Gemini API فارغ" }
@@ -188,7 +195,6 @@ object OnlineAssistant {
             // أي طلب يصلها بنفس المسار والباراميترات إلى Google الحقيقي وتُعيد
             // الرد كما هو.
             val endpoint = URL("${normalizedBaseUrl()}/v1beta/models/$model:generateContent")
-            val body = buildRequestBody(question, herbs, blends, allowCompare, model)
             connection = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
@@ -322,6 +328,126 @@ object OnlineAssistant {
             )
         }
     }
+
+    // ═══ بحث الإنترنت عن عشبة غير موجودة في الموسوعة (تعليم سيمو الأوفلاين) ═══
+
+    sealed class WebLookup {
+        /** وُجدت عشبة: [herb] جاهزة للحفظ، أو [existingMatch] = اسم عشبة موجودة أصلاً بالموسوعة (اسم بديل لها). */
+        data class Found(val herb: WebHerb, val existingMatch: String?) : WebLookup()
+        /** السؤال ليس عن عشبة محدّدة، أو لم تُوجد معلومات موثوقة كافية — لا شيء يُحفَظ. */
+        data object NotHerb : WebLookup()
+    }
+
+    /**
+     * يسأل Gemini (مع بحث Google الحيّ) عن العشبة التي يقصدها السؤال ويعيد بيانات منظَّمة.
+     * null = فشل الاتصال (يعود المستدعي للرد المحلي). [knownNames] أسماء الموسوعة الحالية كي
+     * يكتشف النموذج أن الاسم المسؤول عنه هو مجرد اسم بديل لعشبة موجودة فلا تتكرر.
+     */
+    suspend fun lookupHerb(question: String, knownNames: List<String>): WebLookup? = withContext(Dispatchers.IO) {
+        if (question.isBlank()) return@withContext null
+        var grounded = true
+        val raw = try {
+            postBody(buildLookupBody(question, knownNames, withSearch = true))
+        } catch (e: Exception) {
+            // أداة البحث غير مدعومة على هذا النموذج/البروكسي (400): نعيد المحاولة بلا بحث حيّ
+            // ونُعلِّم النتيجة "غير مرتكزة" فتُعرض بتحفّظ أكبر. أي فشل آخر (شبكة/مفتاح) ⇒ null.
+            if (e.message?.contains(" 400") != true) return@withContext null
+            grounded = false
+            try {
+                postBody(buildLookupBody(question, knownNames, withSearch = false))
+            } catch (e2: Exception) {
+                return@withContext null
+            }
+        }
+        val text = extractReplyText(raw) ?: return@withContext null
+        val json = parseJsonObject(text) ?: return@withContext null
+        if (!json.optBoolean("is_herb", false)) return@withContext WebLookup.NotHerb
+        if (json.optString("confidence").trim().lowercase() == "low") return@withContext WebLookup.NotHerb
+
+        val existing = json.optString("existing_match").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+        val name = json.optString("name_ar").trim()
+        if (name.isBlank()) return@withContext WebLookup.NotHerb
+        val aliases = jsonStrings(json, "aliases").filter { !it.equals(name, true) }.take(8)
+        val herb = WebHerb(
+            id = webHerbId(name),
+            name = name,
+            aliases = aliases,
+            latinName = json.optString("latin_name").trim(),
+            benefits = jsonText(json, "benefits"),
+            usage = jsonText(json, "usage"),
+            warnings = jsonText(json, "warnings"),
+            harms = jsonText(json, "harms"),
+            notes = jsonText(json, "notes"),
+            approved = false,
+            grounded = grounded
+        )
+        if (existing == null && herb.benefits.isBlank() && herb.usage.isBlank()) return@withContext WebLookup.NotHerb
+        WebLookup.Found(herb, existing)
+    }
+
+    fun webHerbId(name: String): String =
+        name.trim().replace(Regex("[^\\p{L}\\p{N}]+"), "_").trim('_').take(80).ifBlank { "herb" }
+
+    private fun buildLookupBody(question: String, knownNames: List<String>, withSearch: Boolean): JSONObject {
+        val prompt = buildString {
+            append(
+                "أنت باحث في النباتات والأعشاب الطبية. اقرأ سؤال المستخدم وحدّد هل يسأل عن عشبة/نبات " +
+                    "طبي أو غذائي محدّد بالاسم. إن كان كذلك: ابحث عنه في الإنترنت واعتمد على مصادر موثوقة " +
+                    "(مراجع طبية، جامعات، جهات صحية رسمية) لا مواقع تسويقية.\n" +
+                    "أعد JSON فقط، بلا أي نص قبله أو بعده وبلا علامات ```، بهذا الشكل بالضبط:\n" +
+                    "{\"is_herb\": true|false, \"confidence\": \"high|medium|low\", " +
+                    "\"existing_match\": \"اسم عشبة من القائمة أدناه إن كانت هي نفسها بالضبط، وإلا null\", " +
+                    "\"name_ar\": \"الاسم العربي الشائع\", \"aliases\": [\"أسماء بديلة/عامية/إنجليزية\"], " +
+                    "\"latin_name\": \"الاسم العلمي\", " +
+                    "\"benefits\": [\"نقاط قصيرة\"], \"usage\": [\"طرق الاستخدام الشائعة\"], " +
+                    "\"warnings\": [\"من يجب أن يتجنبها: الحمل، الأدوية، الأمراض...\"], " +
+                    "\"harms\": [\"الأعراض الجانبية/الإفراط\"], \"notes\": [\"ملاحظات مفيدة\"]}\n" +
+                    "القواعد: اكتب بالعربية بنقاط قصيرة. لا تخترع معلومة ولا مصدراً؛ إن لم تجد معلومات موثوقة " +
+                    "فاجعل confidence=low. لا تذكر جرعات رقمية إلا إن كانت مؤكدة بمصدر موثوق. " +
+                    "إن لم يكن السؤال عن عشبة محدّدة فاجعل is_herb=false وأهمل بقية الحقول.\n"
+            )
+            if (knownNames.isNotEmpty()) {
+                append("\nأسماء الأعشاب الموجودة حالياً في الموسوعة (للتحقق من existing_match فقط):\n")
+                append(knownNames.take(500).joinToString(" | "))
+            }
+        }
+        return JSONObject().apply {
+            put("system_instruction", JSONObject().apply {
+                put("parts", JSONArray().apply { put(JSONObject().apply { put("text", prompt) }) })
+            })
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().apply { put(JSONObject().apply { put("text", question) }) })
+                })
+            })
+            if (withSearch) {
+                put("tools", JSONArray().apply { put(JSONObject().apply { put("google_search", JSONObject()) }) })
+            }
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+                put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+            })
+        }
+    }
+
+    private fun parseJsonObject(text: String): JSONObject? {
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try { JSONObject(text.substring(start, end + 1)) } catch (e: Exception) { null }
+    }
+
+    private fun jsonStrings(json: JSONObject, key: String): List<String> {
+        val v = json.opt(key)
+        return when (v) {
+            is JSONArray -> (0 until v.length()).map { v.optString(it).trim() }.filter { it.isNotBlank() }
+            is String -> v.split('\n').map { it.trim().trimStart('-', '•', '*', ' ') }.filter { it.isNotBlank() }
+            else -> emptyList()
+        }
+    }
+
+    private fun jsonText(json: JSONObject, key: String): String = jsonStrings(json, key).joinToString("\n")
 
     private fun trimField(text: String): String =
         if (text.length > MAX_FIELD_CHARS) text.take(MAX_FIELD_CHARS) + "…" else text

@@ -100,6 +100,41 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // أعشاب تعلّمها سيمو من الإنترنت: قراءة للجميع، إنشاء من أي جهاز مسجّل بحالة
+    // "غير معتمد" فقط، والاعتماد/التعديل/الحذف للأدمن حصراً.
+    match /semo_web_herbs/{docId} {
+      allow get, list: if true;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly([
+          'name', 'aliases', 'latin_name', 'benefits', 'usage', 'warnings',
+          'harms', 'notes', 'alias_of', 'approved', 'grounded', 'created_at'
+        ])
+        && isString(request.resource.data.name, 200)
+        && request.resource.data.approved == false
+        && request.resource.data.aliases is list
+        && request.resource.data.aliases.size() <= 10
+        && isString(request.resource.data.latin_name, 200)
+        && isString(request.resource.data.benefits, 5000)
+        && isString(request.resource.data.usage, 5000)
+        && isString(request.resource.data.warnings, 5000)
+        && isString(request.resource.data.harms, 5000)
+        && isString(request.resource.data.notes, 3000)
+        && isString(request.resource.data.alias_of, 200);
+      allow update, delete: if isAdmin();
+    }
+
+    // أسئلة لم يجد لها سيمو جواباً: أي جهاز يضيف/يزيد العدّاد، والأدمن وحده يقرأ ويحذف.
+    match /semo_unanswered/{docId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['question', 'count', 'updated_at'])
+        && isString(request.resource.data.question, 500)
+        && request.resource.data.count == 1;
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count', 'updated_at'])
+        && request.resource.data.count == resource.data.count + 1;
+    }
+
     // معرّفات الحظر: الأدمن يديرها، والجهاز يقرأ مستنده الخاص فقط.
     match /blocked_users/{uid} {
       allow get: if isAdmin() || (request.auth != null && request.auth.uid == uid);
