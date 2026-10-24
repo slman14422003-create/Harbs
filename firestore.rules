@@ -92,11 +92,24 @@ service cloud.firestore {
     match /semo_learned/{docId} {
       allow get, list: if true;
       allow create: if request.auth != null
-        && request.resource.data.keys().hasOnly(['pattern', 'response', 'upvotes', 'downvotes', 'created_at', 'updated_at'])
+        && request.resource.data.keys().hasOnly(['pattern', 'response', 'upvotes', 'downvotes', 'voters', 'created_at', 'updated_at'])
         && isString(request.resource.data.pattern, 500)
-        && isString(request.resource.data.response, 5000);
-      allow update: if request.auth != null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'downvotes', 'updated_at']);
+        && isString(request.resource.data.response, 5000)
+        && request.resource.data.upvotes == 1
+        && request.resource.data.downvotes == 0
+        && request.resource.data.voters == [request.auth.uid];
+      allow update: if request.auth != null && (
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'voters', 'updated_at'])
+          && request.auth.uid in request.resource.data.voters
+          && !(request.auth.uid in resource.data.get('voters', []))
+          && request.resource.data.voters.size() == resource.data.get('voters', []).size() + 1
+          && request.resource.data.upvotes == resource.data.upvotes + 1
+        ) || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downvotes', 'updated_at'])
+          && request.resource.data.downvotes == resource.data.downvotes + 1
+        )
+      );
       allow delete: if isAdmin();
     }
 

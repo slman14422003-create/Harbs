@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.salman.herbalencyclopedia.data.model.Blend
+import com.salman.herbalencyclopedia.data.search.GroundedPoint
 import com.salman.herbalencyclopedia.data.model.Herb
 import com.salman.herbalencyclopedia.data.model.WebHerb
 import kotlinx.coroutines.Dispatchers
@@ -101,20 +102,102 @@ object OnlineAssistant {
      */
     private const val MAX_OUTPUT_TOKENS = 8192
 
+    data class ChatTurn(val isUser: Boolean, val text: String)
+
+    private const val HISTORY_MAX_MESSAGES = 6
+    private const val HISTORY_TEXT_CHARS = 280
+
+    fun historyFor(question: String, history: List<ChatTurn>): List<ChatTurn> {
+        if (history.isEmpty()) return emptyList()
+        if (!HerbAssistant.isFollowUpQuestion(question)) return emptyList()
+        return trimHistory(history)
+    }
+
+    fun trimHistory(history: List<ChatTurn>): List<ChatTurn> {
+        val tail = history.filter { it.text.isNotBlank() }.takeLast(HISTORY_MAX_MESSAGES)
+        val merged = ArrayList<ChatTurn>()
+        for (turn in tail) {
+            val text = if (turn.text.length > HISTORY_TEXT_CHARS) turn.text.take(HISTORY_TEXT_CHARS) + "…" else turn.text
+            val last = merged.lastOrNull()
+            if (last != null && last.isUser == turn.isUser) {
+                merged[merged.size - 1] = ChatTurn(turn.isUser, last.text + "\n" + text)
+            } else {
+                merged += ChatTurn(turn.isUser, text)
+            }
+        }
+        while (merged.isNotEmpty() && !merged.first().isUser) merged.removeAt(0)
+        while (merged.isNotEmpty() && merged.last().isUser) merged.removeAt(merged.size - 1)
+        return merged
+    }
+
+    private fun contentPart(role: String, text: String): JSONObject = JSONObject().apply {
+        put("role", role)
+        put("parts", JSONArray().apply { put(JSONObject().apply { put("text", text) }) })
+    }
+
+    private fun buildContents(question: String, history: List<ChatTurn>): JSONArray = JSONArray().apply {
+        for (turn in trimHistory(history)) put(contentPart(if (turn.isUser) "user" else "model", turn.text))
+        put(contentPart("user", question))
+    }
+
     suspend fun answer(
         question: String,
         herbs: List<Herb>,
         blends: List<Blend>,
-        allowCompare: Boolean
+        allowCompare: Boolean,
+        history: List<ChatTurn> = emptyList()
     ): HerbAssistant.AssistantReply? = withContext(Dispatchers.IO) {
         if (question.isBlank()) return@withContext null
         val rawResponse = try {
-            sendRequest(question, herbs, blends, allowCompare)
+            val model = AiConfig.onlineModel.trim().ifBlank { AiConfig.defaultOnlineModel }
+            postBody(buildRequestBody(question, herbs, blends, allowCompare, model, historyFor(question, history)))
         } catch (e: Exception) {
             return@withContext null
         }
         val text = extractReplyText(rawResponse)?.trim()
         if (text.isNullOrBlank()) null else HerbAssistant.AssistantReply(text, false)
+    }
+
+    suspend fun answerGrounded(
+        question: String,
+        points: List<GroundedPoint>,
+        history: List<ChatTurn> = emptyList()
+    ): HerbAssistant.AssistantReply? = withContext(Dispatchers.IO) {
+        if (question.isBlank() || points.isEmpty()) return@withContext null
+        val raw = try {
+            postBody(buildGroundedBody(question, points, historyFor(question, history)))
+        } catch (e: Exception) {
+            return@withContext null
+        }
+        val text = extractReplyText(raw)?.trim()
+        if (text.isNullOrBlank()) null else HerbAssistant.AssistantReply(text, false)
+    }
+
+    private fun buildGroundedBody(question: String, points: List<GroundedPoint>, history: List<ChatTurn>): JSONObject {
+        val prompt = buildString {
+            append("أنت سيمو. مهمتك الوحيدة إعادة صياغة نقاط الموسوعة المرفقة بالعربية الواضحة والمختصرة ")
+            append("(سطران إلى ثلاثة) لتجيب عن سؤال المستخدم.\n")
+            append("قواعد صارمة:\n")
+            append("1) استخدم فقط المعلومات الواردة في النقاط أدناه. لا تضف أي معلومة أو نصيحة أو رقم أو جرعة من خارجها.\n")
+            append("2) إن لم تكفِ النقاط للإجابة عن السؤال فقل ذلك صراحة بدل التخمين.\n")
+            append("3) اذكر اسم العشبة، وأبقِ أي تحذير وارد في النقاط.\n")
+            append("4) استخدم المحادثة السابقة لفهم أسئلة المتابعة فقط (مثل: وما أضرارها؟) ولا تعتمد عليها كمصدر للمعلومات.\n")
+            append("5) لا تذكر اسم النموذج ولا أي تفاصيل تقنية. بلا مقدمات ولا مجاملات.\n\n")
+            append("النقاط:\n")
+            points.forEachIndexed { i, p ->
+                append("[${i + 1}] ${p.herbName} — ${p.field}: ${trimField(p.text)}\n")
+            }
+        }
+        return JSONObject().apply {
+            put("system_instruction", JSONObject().apply {
+                put("parts", JSONArray().apply { put(JSONObject().apply { put("text", prompt) }) })
+            })
+            put("contents", buildContents(question, history))
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+                put("maxOutputTokens", 1024)
+            })
+        }
     }
 
     /**
@@ -242,7 +325,8 @@ object OnlineAssistant {
         herbs: List<Herb>,
         blends: List<Blend>,
         allowCompare: Boolean,
-        model: String
+        model: String,
+        history: List<ChatTurn> = emptyList()
     ): JSONObject {
         val systemPrompt = buildString {
             append(
@@ -308,17 +392,7 @@ object OnlineAssistant {
                     put("parts", JSONArray().apply { put(JSONObject().apply { put("text", systemPrompt) }) })
                 }
             )
-            put(
-                "contents",
-                JSONArray().apply {
-                    put(
-                        JSONObject().apply {
-                            put("role", "user")
-                            put("parts", JSONArray().apply { put(JSONObject().apply { put("text", question) }) })
-                        }
-                    )
-                }
-            )
+            put("contents", buildContents(question, history))
             put(
                 "generationConfig",
                 JSONObject().apply {

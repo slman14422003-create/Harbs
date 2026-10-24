@@ -186,6 +186,10 @@ android {
         noCompress += "db"
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -242,8 +246,12 @@ dependencies {
     // --- Coroutines (Task.await() used with Firebase calls) ---
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 
+    // --- Local on-device LLM (LiteRT-LM Kotlin API, arm64, minSdk 24) ---
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+
     // --- Testing ---
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

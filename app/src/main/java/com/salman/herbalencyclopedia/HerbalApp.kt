@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.salman.herbalencyclopedia.data.ai.DictionaryLexicon
+import com.salman.herbalencyclopedia.data.ai.local.LocalLlmManager
 import com.salman.herbalencyclopedia.data.image.DataUriFetcher
 import com.salman.herbalencyclopedia.data.repository.AppContainer
 import com.salman.herbalencyclopedia.data.repository.HerbRepository
@@ -45,6 +46,7 @@ class HerbalApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        LocalLlmManager.init(this)
 
         val options = FirebaseOptions.Builder()
             .setApiKey("AIzaSyAkVYaspguYs6gXAOaV7xoiesa38nqgm10")
@@ -141,6 +143,13 @@ class HerbalApp : Application(), ImageLoaderFactory {
     // إضافية بلا فائدة حقيقية. سقف صريح صغير (٣٠ ميجابايت) يبقي إعادة
     // العرض السريع لآخر الصور المُشاهدة بلا إبطاء واجهة المستخدم، مع تفادي
     // تضخم غير محدود بمرور الوقت.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            LocalLlmManager.release()
+        }
+    }
+
     override fun newImageLoader(): ImageLoader {
         val activityManager = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = activityManager?.isLowRamDevice == true

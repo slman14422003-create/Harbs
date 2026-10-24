@@ -121,7 +121,8 @@ fun SettingsScreen(
     onCheckForUpdate: (android.content.Context) -> Unit,
     onDownloadUpdate: (android.content.Context, AppUpdateInfo) -> Unit,
     onInstallUpdate: (android.content.Context) -> Unit,
-    onCancelDownload: (android.content.Context) -> Unit = {}
+    onCancelDownload: (android.content.Context) -> Unit = {},
+    herbsForEval: List<com.salman.herbalencyclopedia.data.model.Herb> = emptyList()
 ) {
     val context = LocalContext.current
     val currentVersionName = remember {
@@ -232,6 +233,10 @@ fun SettingsScreen(
                         onSelect = onPerformanceModeChange
                     )
                 }
+            }
+
+            item {
+                LocalAiSettingsSection(performanceMode = performanceMode, isAdmin = isAdmin, herbs = herbsForEval)
             }
 
             item {
@@ -347,7 +352,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
         Text(
             title,
@@ -366,7 +371,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun SettingsDivider() {
+internal fun SettingsDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(horizontal = 18.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
@@ -374,7 +379,7 @@ private fun SettingsDivider() {
 }
 
 @Composable
-private fun IconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
+internal fun IconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
     Box(
         modifier = Modifier
             .size(42.dp)
@@ -544,7 +549,7 @@ private fun ThemeOptionChip(
 }
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     iconTint: Color,
     title: String,

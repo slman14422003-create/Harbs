@@ -3,7 +3,7 @@ package com.salman.herbalencyclopedia.ui.screens.onboarding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
@@ -27,6 +27,8 @@ import com.salman.herbalencyclopedia.ui.components.GlassOutlinedButton
 import com.salman.herbalencyclopedia.ui.components.LiquidGlassSurface
 import com.salman.herbalencyclopedia.ui.util.AppLanguage
 import com.salman.herbalencyclopedia.ui.util.tr
+import com.salman.herbalencyclopedia.ui.theme.staggeredEntrance
+import com.salman.herbalencyclopedia.ui.theme.entranceFade
 
 private data class WelcomeSection(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -85,7 +87,7 @@ fun WelcomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().entranceFade()) {
                     LiquidGlassSurface(
                         shape = CircleShape,
                         modifier = Modifier.size(84.dp),
@@ -123,6 +125,7 @@ fun WelcomeScreen(
             // باللغة المختارة دون الحاجة للمرور لاحقاً بشاشة الإعدادات. ──
             item {
                 Card(
+                    modifier = Modifier.staggeredEntrance(1),
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -157,8 +160,9 @@ fun WelcomeScreen(
                 }
             }
 
-            items(sections) { section ->
+            itemsIndexed(sections) { index, section ->
                 Card(
+                    modifier = Modifier.staggeredEntrance(index + 2),
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(
                         containerColor = if (section.emphasized) {

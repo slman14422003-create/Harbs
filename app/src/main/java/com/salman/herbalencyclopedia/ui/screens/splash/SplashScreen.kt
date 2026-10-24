@@ -79,6 +79,7 @@ private const val SPLASH_AUTO_RETRY_MS = 6000L
 private const val SPLASH_FIRST_RUN_MAX_WAIT_MS = 120_000L
 private const val SPLASH_FIRST_RUN_STALL_MS = 25_000L
 private const val SPLASH_COMPLETE_HOLD_MS = 500L
+private const val SPLASH_FIRST_RUN_MIN_SHOW_MS = 9000L
 
 /**
  * شاشة البداية المخصصة داخل Compose (تظهر بعد شاشة النظام
@@ -212,6 +213,8 @@ fun SplashScreen(
     } else 0f
 
     LaunchedEffect(Unit) {
+        val startedAt = System.currentTimeMillis()
+        var sawFirstRun = false
         stage = 1
         delay(250)
         stage = 2
@@ -226,6 +229,7 @@ fun SplashScreen(
         var lastProgressAt = System.currentTimeMillis()
         while (!dataReadyState.value) {
             val progress = progressState.value
+            if (progress.firstRun) sawFirstRun = true
             val nowMs = System.currentTimeMillis()
             if (progress.fraction != lastFraction) {
                 lastFraction = progress.fraction
@@ -245,7 +249,11 @@ fun SplashScreen(
             }
             delay(100)
         }
-        if (progressState.value.firstRun) delay(SPLASH_COMPLETE_HOLD_MS)
+        if (progressState.value.firstRun || sawFirstRun) {
+            delay(SPLASH_COMPLETE_HOLD_MS)
+            val remaining = SPLASH_FIRST_RUN_MIN_SHOW_MS - (System.currentTimeMillis() - startedAt)
+            if (remaining > 0L) delay(remaining)
+        }
         onFinished()
     }
 
@@ -265,6 +273,7 @@ fun SplashScreen(
     val heroTop = lerp(scheme.primary, Color.Black, 0.35f)
     val heroMid = lerp(lerp(scheme.primary, scheme.tertiary, 0.5f), Color.Black, 0.55f)
     val heroBottom = Color.Black
+    val compact = syncProgress.firstRun
 
     Box(
         modifier = Modifier
@@ -306,7 +315,7 @@ fun SplashScreen(
                 // (inversePrimary مصمَّم أصلاً ليبرز فوق أسطح بلون Primary).
                 Box(
                     modifier = Modifier
-                        .size(150.dp)
+                        .size(if (compact) 96.dp else 150.dp)
                         .scale(iconScale)
                         .background(scheme.inversePrimary.copy(alpha = glowAlpha * 0.35f), CircleShape)
                 )
@@ -316,7 +325,7 @@ fun SplashScreen(
                 ) {
                     com.salman.herbalencyclopedia.ui.components.LiquidGlassSurface(
                         shape = CircleShape,
-                        modifier = Modifier.size(108.dp),
+                        modifier = Modifier.size(if (compact) 72.dp else 108.dp),
                         tint = Color.White,
                         glowColor = scheme.tertiary,
                         borderAlpha = 0.4f
@@ -325,7 +334,7 @@ fun SplashScreen(
                             Icon(
                                 imageVector = Icons.Filled.Spa,
                                 contentDescription = null,
-                                modifier = Modifier.size(54.dp),
+                                modifier = Modifier.size(if (compact) 36.dp else 54.dp),
                                 tint = scheme.primary
                             )
                         }
@@ -333,7 +342,7 @@ fun SplashScreen(
                 }
             }
 
-            Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(if (compact) 12.dp else 30.dp))
 
             AnimatedVisibility(
                 visible = stage >= 2,
@@ -346,16 +355,32 @@ fun SplashScreen(
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = tr("دليلك الطبيعي للمعرفة بالأعشاب"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+                    if (!compact) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = tr("دليلك الطبيعي للمعرفة بالأعشاب"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(if (compact) 14.dp else 34.dp))
+
+            if (compact) {
+                AnimatedVisibility(
+                    visible = stage >= 2,
+                    enter = fadeIn(tween(600, delayMillis = 150, easing = AppMotion.Smooth)) +
+                        slideInVertically(tween(600, delayMillis = 150, easing = AppMotion.Smooth)) { it / 5 }
+                ) {
+                    SetupShowcase(
+                        smoothMotionAllowed = smoothMotionAllowed,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+            }
 
             AnimatedVisibility(
                 visible = stage >= 2,

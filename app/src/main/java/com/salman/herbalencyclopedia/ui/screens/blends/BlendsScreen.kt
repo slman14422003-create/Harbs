@@ -1,9 +1,10 @@
 package com.salman.herbalencyclopedia.ui.screens.blends
 
+import com.salman.herbalencyclopedia.ui.theme.staggeredEntrance
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -86,11 +87,12 @@ fun BlendsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(blends, key = { it.id }) { blend ->
+                itemsIndexed(blends, key = { _, b -> b.id }) { index, blend ->
                     BlendCard(
                         blend = blend,
                         ingredientCount = blend.herbIds.size,
-                        onClick = { onBlendClick(blend) }
+                        onClick = { onBlendClick(blend) },
+                        modifier = Modifier.staggeredEntrance(index)
                     )
                 }
             }

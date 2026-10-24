@@ -1,5 +1,6 @@
 package com.salman.herbalencyclopedia.data.repository
 
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -46,6 +47,7 @@ class SemoLearningRepository(
     /** أقصى عدد حالات مشتركة تُسحب من الشبكة دفعة واحدة، بنفس فلسفة سقف [HerbAssistant]. */
     private companion object {
         const val REMOTE_LIMIT = 300L
+        const val MIN_DISTINCT_VOTERS = 3
     }
 
     /**
@@ -69,9 +71,10 @@ class SemoLearningRepository(
                     val examples = snapshot.documents.mapNotNull { doc ->
                         val pattern = doc.getString("pattern") ?: return@mapNotNull null
                         val response = doc.getString("response") ?: return@mapNotNull null
-                        val upvotes = doc.getLong("upvotes") ?: 1L
+                        val upvotes = doc.getLong("upvotes") ?: 0L
                         val downvotes = doc.getLong("downvotes") ?: 0L
-                        if (downvotes >= upvotes) null else TrainedExample(pattern, response)
+                        val voters = (doc.get("voters") as? List<*>)?.filterIsInstance<String>()?.distinct()?.size ?: 0
+                        if (voters < MIN_DISTINCT_VOTERS || downvotes >= upvotes) null else TrainedExample(pattern, response)
                     }
                     trySend(examples)
                 }
@@ -92,6 +95,7 @@ class SemoLearningRepository(
         val trimmedQuestion = question.trim()
         val trimmedResponse = response.trim()
         if (trimmedQuestion.isEmpty() || trimmedResponse.isEmpty()) return
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         val doc = collection.document(HerbAssistant.learningKey(trimmedQuestion))
         runCatching {
             db.runTransaction { tx ->
@@ -104,19 +108,25 @@ class SemoLearningRepository(
                             "response" to trimmedResponse,
                             "upvotes" to 1L,
                             "downvotes" to 0L,
+                            "voters" to listOf(uid),
                             "created_at" to FieldValue.serverTimestamp(),
                             "updated_at" to FieldValue.serverTimestamp()
                         )
                     )
                 } else {
-                    tx.update(
-                        doc,
-                        mapOf(
-                            "upvotes" to FieldValue.increment(1),
-                            "updated_at" to FieldValue.serverTimestamp()
+                    val voters = (snapshot.get("voters") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                    if (uid !in voters) {
+                        tx.update(
+                            doc,
+                            mapOf(
+                                "upvotes" to FieldValue.increment(1),
+                                "voters" to FieldValue.arrayUnion(uid),
+                                "updated_at" to FieldValue.serverTimestamp()
+                            )
                         )
-                    )
+                    }
                 }
+                null
             }.await()
         }
     }

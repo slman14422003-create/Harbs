@@ -1,9 +1,10 @@
 package com.salman.herbalencyclopedia.ui.screens.favorites
 
+import com.salman.herbalencyclopedia.ui.theme.staggeredEntrance
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.*
@@ -85,13 +86,13 @@ fun FavoritesScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(favoriteHerbs, key = { it.id }) { herb ->
+                itemsIndexed(favoriteHerbs, key = { _, h -> h.id }) { index, herb ->
                     HerbCard(
                         herb = herb,
                         isFavorite = true,
                         onClick = { onHerbClick(herb) },
                         onToggleFavorite = { onToggleFavorite(herb.id) },
-                        modifier = Modifier.animateItem()
+                        modifier = Modifier.animateItem().staggeredEntrance(index)
                     )
                 }
             }

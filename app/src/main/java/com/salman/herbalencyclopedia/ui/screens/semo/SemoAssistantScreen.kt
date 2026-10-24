@@ -44,7 +44,16 @@ import com.salman.herbalencyclopedia.ui.util.tr
 import com.salman.herbalencyclopedia.data.ai.AiConfig
 import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.OnlineAssistant
+import com.salman.herbalencyclopedia.data.ai.SemoReplyPolicy
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
+import com.salman.herbalencyclopedia.data.ai.local.LocalLlmManager
+import com.salman.herbalencyclopedia.data.ai.local.LocalRephraser
+import com.salman.herbalencyclopedia.data.search.Grounding
+import com.salman.herbalencyclopedia.data.search.HybridSearch
+import com.salman.herbalencyclopedia.data.search.NameSuggester
+import com.salman.herbalencyclopedia.data.search.SearchTuning
+import com.salman.herbalencyclopedia.data.search.SourceRef
+import com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode
 import com.salman.herbalencyclopedia.data.ai.hasActiveInternetConnection
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Herb
@@ -91,6 +100,11 @@ private data class ChatMessage(
     // بدل إضافة فقاعة جديدة منفصلة، فيبدو الأمر كأن سيمو "أكمل تفكيره" في
     // نفس الفقاعة لا أنه أرسل رسالتين. ──
     val isPlaceholder: Boolean = false,
+    val sources: List<SourceRef> = emptyList(),
+    val fullText: String? = null,
+    val expanded: Boolean = false,
+    val suggestions: List<String> = emptyList(),
+    val streaming: Boolean = false,
     val id: Long = System.nanoTime()
 )
 
@@ -131,7 +145,8 @@ fun SemoAssistantScreen(
     // تعلّم عشبة جديدة أو سؤال بلا جواب (تُرفَع لـFirestore عبر AppViewModel). ──
     webHerbs: List<WebHerb> = emptyList(),
     onWebHerbLearned: (WebHerb) -> Unit = {},
-    onUnanswered: (String) -> Unit = {}
+    onUnanswered: (String) -> Unit = {},
+    onOpenHerb: (String) -> Unit = {}
 ) {
     val allHerbs = remember(herbs, webHerbs) { herbs + webHerbs.mapNotNull { it.toHerb() } }
     var attachedIds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -141,6 +156,12 @@ fun SemoAssistantScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val smoothAllowed = rememberSmoothMotionAllowed()
+    val ecoMode = !LocalPerformanceMode.current.isHighQuality
+
+    DisposableEffect(Unit) {
+        onDispose { LocalLlmManager.release() }
+    }
 
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
     var isThinking by remember { mutableStateOf(false) }
@@ -159,6 +180,9 @@ fun SemoAssistantScreen(
     fun sendMessage(raw: String) {
         val question = raw.trim()
         if (question.isBlank() || isThinking) return
+        val priorTurns = messages
+            .filter { !it.isPlaceholder && it.text.isNotBlank() }
+            .map { OnlineAssistant.ChatTurn(it.isUser, if (it.isUser) it.text else (it.fullText ?: it.text)) }
         messages = messages + ChatMessage(question, isUser = true)
         inputText = ""
         isThinking = true
@@ -223,6 +247,10 @@ fun SemoAssistantScreen(
                 }
             }
 
+            var groundQuestion = effectiveQuestion
+            var groundRestrict: List<Herb>? =
+                if (attached.isNotEmpty() || mentioned.isNotEmpty() || useFollowUp) contextHerbs else null
+
             // الجواب المحلي أولاً (من الموسوعة مباشرة).
             var reply = withContext(Dispatchers.Default) {
                 HerbAssistant.answerDetailed(effectiveQuestion, contextHerbs, allowCompare, contextBlends)
@@ -255,7 +283,12 @@ fun SemoAssistantScreen(
 
                 // الخطوة ٢ — فهم السؤال أولاً: تحويل العامية/الأخطاء/الأسماء البديلة إلى أسماء دقيقة
                 // من الموسوعة وصياغة قياسية، ثم الجواب دائماً من نصوص الموسوعة محلياً.
-                val understood = withContext(Dispatchers.IO) { OnlineAssistant.understandQuestion(question, known) }
+                val earlyGrounding = withContext(Dispatchers.Default) {
+                    HybridSearch.rank(effectiveQuestion, allHerbs, groundRestrict)
+                }
+                val understood = if (earlyGrounding.bestScore < SearchTuning.onlineExpandThreshold) {
+                    withContext(Dispatchers.IO) { OnlineAssistant.understandQuestion(question, known) }
+                } else null
                 if (understood != null) {
                     val matchedHerbs = understood.herbs.mapNotNull { m ->
                         val s = m.trim()
@@ -268,6 +301,8 @@ fun SemoAssistantScreen(
                         reply = withContext(Dispatchers.Default) {
                             HerbAssistant.answerDetailed(rewritten, matchedHerbs, matchedHerbs.size > 1, emptyList())
                         }
+                        groundQuestion = rewritten
+                        groundRestrict = matchedHerbs
                         understoodLocally = true
                     } else if (weakLocal && rewritten != question) {
                         val strength = withContext(Dispatchers.Default) {
@@ -277,6 +312,8 @@ fun SemoAssistantScreen(
                             reply = withContext(Dispatchers.Default) {
                                 HerbAssistant.answerDetailed(rewritten, allHerbs, false, blends)
                             }
+                            groundQuestion = rewritten
+                            groundRestrict = null
                             understoodLocally = true
                         }
                     }
@@ -326,15 +363,15 @@ fun SemoAssistantScreen(
                     OnlineAssistant.WebLookup.NotHerb -> {
                         // ليست عشبة محدّدة. إن كان الجواب المحلي ضعيفاً فقط: Gemini يجيب من أقرب أعشاب الموسوعة.
                         if (weakLocal) {
-                            val nearest = withContext(Dispatchers.Default) {
-                                HerbAssistant.topRelevantHerbs(effectiveQuestion, allHerbs, blends)
+                            val generalGrounding = withContext(Dispatchers.Default) {
+                                HybridSearch.rank(effectiveQuestion, allHerbs, null)
                             }
-                            val general = withContext(Dispatchers.IO) {
-                                OnlineAssistant.answer(question, nearest, blends.take(20), false)
-                            }
-                            if (general != null && general.text.isNotBlank()) {
-                                reply = general
-                                answeredFromWeb = true
+                            if (!generalGrounding.isEmpty) {
+                                val general = OnlineAssistant.answerGrounded(question, generalGrounding.points, priorTurns)
+                                if (general != null && general.text.isNotBlank()) {
+                                    reply = general
+                                    answeredFromWeb = true
+                                }
                             }
                         }
                     }
@@ -345,30 +382,108 @@ fun SemoAssistantScreen(
 
             // سؤال لم نجد له جواباً لا محلياً ولا عبر الإنترنت: يُسجَّل للمطوّر ليعرف ما ينقص الموسوعة.
             // الخطوة ٣ — تدقيق أخير على أي رد (تنبيه طبي للحالات الحساسة) قبل عرضه.
+            val safetyCritical = withContext(Dispatchers.Default) {
+                HerbAssistant.isSafetyCritical(question) || HerbAssistant.hasTrainedMatch(effectiveQuestion)
+            }
+            val compareMode = allowCompare && (attached.size >= 2 || mentioned.size >= 2)
+            var finalGrounding = Grounding.EMPTY
+            if (showThinkingBubble && !safetyCritical && !answeredFromWeb) {
+                finalGrounding = withContext(Dispatchers.Default) {
+                    HybridSearch.rank(groundQuestion, allHerbs, groundRestrict)
+                }
+                val groundedEnough = !finalGrounding.isEmpty && (!weakLocal || understoodLocally)
+                if (groundedEnough && !compareMode) {
+                    val points = finalGrounding.points
+                    var rephrased = false
+                    if (LocalLlmManager.isUsable(context, ecoMode)) {
+                        val placeholderId = thinkingMessageId
+                        var lastUiUpdate = 0L
+                        val localText = LocalRephraser.rephrase(groundQuestion, points) { partial ->
+                            val now = System.currentTimeMillis()
+                            if (smoothAllowed && placeholderId != null && partial.isNotBlank() && now - lastUiUpdate >= 80L) {
+                                lastUiUpdate = now
+                                messages = messages.map { msg ->
+                                    if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true) else msg
+                                }
+                            }
+                        }
+                        if (localText != null) {
+                            reply = HerbAssistant.AssistantReply(localText, false)
+                            rephrased = true
+                        }
+                    }
+                    if (!rephrased && AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
+                        withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+                    ) {
+                        val online = OnlineAssistant.answerGrounded(groundQuestion, points, priorTurns)
+                        if (online != null && online.text.isNotBlank()) {
+                            reply = online
+                            rephrased = true
+                        }
+                    }
+                }
+            }
+
             reply = withContext(Dispatchers.Default) { HerbAssistant.verifyReply(question, reply) }
 
             if (weakLocal && !answeredFromWeb && !understoodLocally) onUnanswered(question)
+
+            val shaped = if (showThinkingBubble && !safetyCritical) {
+                SemoReplyPolicy.shape(reply.text)
+            } else {
+                SemoReplyPolicy.Shaped(reply.text, null)
+            }
+            val refusal = reply.text.contains("لم أجد") || reply.text.contains("لست متأكد")
+            val replySources = if (showThinkingBubble && !safetyCritical && !refusal && !finalGrounding.isEmpty) {
+                finalGrounding.sources()
+            } else emptyList()
+            val nameSuggestions = if (weakLocal && !answeredFromWeb && !understoodLocally && !hasExplicitHerb) {
+                withContext(Dispatchers.Default) { NameSuggester.suggest(question, allHerbs, 3) }
+            } else emptyList()
 
             messages = if (thinkingMessageId != null) {
                 messages.map { msg ->
                     if (msg.id == thinkingMessageId) {
                         msg.copy(
-                            text = reply.text,
+                            text = shaped.shortText,
+                            fullText = shaped.fullText,
+                            sources = replySources,
+                            suggestions = nameSuggestions,
                             sourceQuestion = question,
                             learnable = reply.learnable,
-                            isPlaceholder = false
+                            isPlaceholder = false,
+                            streaming = false
                         )
                     } else msg
                 }
             } else {
                 messages + ChatMessage(
-                    text = reply.text,
+                    text = shaped.shortText,
                     isUser = false,
+                    fullText = shaped.fullText,
+                    sources = replySources,
+                    suggestions = nameSuggestions,
                     sourceQuestion = question,
                     learnable = reply.learnable
                 )
             }
             isThinking = false
+        }
+    }
+
+    fun expandMessage(messageId: Long) {
+        messages = messages.map { msg ->
+            val full = msg.fullText
+            if (msg.id == messageId && full != null) msg.copy(text = full, expanded = true) else msg
+        }
+    }
+
+    fun followQuestionFor(original: String, herbName: String): String {
+        val fields = HerbAssistant.intentFields(original)
+        return when {
+            "الاستخدام" in fields -> "كيف أستخدم $herbName؟"
+            "التحذيرات" in fields || "الأضرار" in fields -> "ما تحذيرات وأضرار $herbName؟"
+            else -> "ما فوائد $herbName؟"
         }
     }
 
@@ -488,7 +603,10 @@ fun SemoAssistantScreen(
                             ChatBubble(
                                 message,
                                 modifier = Modifier.animateItem(),
-                                onRate = { helpful -> rateMessage(message.id, helpful) }
+                                onRate = { helpful -> rateMessage(message.id, helpful) },
+                                onExpand = { expandMessage(message.id) },
+                                onOpenHerb = onOpenHerb,
+                                onSuggestion = { name -> sendMessage(followQuestionFor(message.sourceQuestion, name)) }
                             )
                         }
                         if (isThinking) {
@@ -685,7 +803,14 @@ private fun AttachHerbsDialog(
 }
 
 @Composable
-private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier, onRate: (Boolean) -> Unit = {}) {
+private fun ChatBubble(
+    message: ChatMessage,
+    modifier: Modifier = Modifier,
+    onRate: (Boolean) -> Unit = {},
+    onExpand: () -> Unit = {},
+    onOpenHerb: (String) -> Unit = {},
+    onSuggestion: (String) -> Unit = {}
+) {
     Column(
         modifier.fillMaxWidth(),
         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
@@ -736,7 +861,7 @@ private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier, onRa
         // لـ targetSdk 36، فوق هذا الحد)، فإضافة Toast خاص بنا فوقه يعني
         // تنبيهين مكرَّرين للمستخدم لنفس الحدث — لذا نعرض Toast خاصاً بنا
         // فقط على الأجهزة الأقدم من API 33 التي لا تملك هذا التنبيه التلقائي.
-        if (!message.isUser && !message.isPlaceholder) {
+        if (!message.isUser && !message.isPlaceholder && !message.streaming) {
             val clipboardManager = LocalClipboardManager.current
             val copyContext = LocalContext.current
             // يُحسَب هنا (داخل نطاق @Composable، حيث tr() قابل للاستدعاء)
@@ -782,7 +907,7 @@ private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier, onRa
                             }
                         }
                         true -> Text(
-                            tr("🌱 شكراً، سيتذكّر سيمو هذه الإجابة لسؤال مشابه لاحقاً."),
+                            tr("🌱 شكراً، سُجّل تقييمك. تُعتمد الإجابة بعد تأكيدها من ٣ أجهزة مختلفة."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -790,6 +915,52 @@ private fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier, onRa
                             tr("تم، لن يعتمد سيمو على هذه الإجابة تحديداً مرة أخرى."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        if (!message.isUser && !message.isPlaceholder && !message.streaming) {
+            if (message.fullText != null && !message.expanded) {
+                TextButton(onClick = onExpand, modifier = Modifier.padding(start = 30.dp)) {
+                    Text(tr("اشرح أكثر"), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (message.sources.isNotEmpty()) {
+                Text(
+                    tr("المصدر من الموسوعة:"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 34.dp, top = 4.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(start = 34.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(message.sources) { source ->
+                        val sectionLabel = tr(SemoReplyPolicy.sourceLabel(source.field))
+                        AssistChip(
+                            onClick = { onOpenHerb(source.herbId) },
+                            label = { Text(source.herbName + " · " + sectionLabel, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
+            if (message.suggestions.isNotEmpty()) {
+                Text(
+                    tr("هل تقصد:"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 34.dp, top = 4.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(start = 34.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(message.suggestions) { name ->
+                        AssistChip(
+                            onClick = { onSuggestion(name) },
+                            label = { Text(name, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }

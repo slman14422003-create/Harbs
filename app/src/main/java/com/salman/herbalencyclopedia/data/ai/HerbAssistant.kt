@@ -1103,16 +1103,7 @@ object HerbAssistant {
             return remaining
         }
 
-        if (!AiConfig.autoLearnEnabled) return AiConfig.autoLearnedExamples
-        val alreadyKnown = AiConfig.autoLearnedExamples.any {
-            jaccard(qWords, richWordsOf(it.pattern)) >= AiConfig.trainedMatchThreshold
-        }
-        if (alreadyKnown) return AiConfig.autoLearnedExamples
-
-        val updated = (AiConfig.autoLearnedExamples + TrainedExample(question.trim(), reply))
-            .takeLast(MAX_AUTO_LEARNED_EXAMPLES)
-        AiConfig.autoLearnedExamples = updated
-        return updated
+        return AiConfig.autoLearnedExamples
     }
 
     // ── مزامنة التعلّم الذاتي بين الأجهزة (انظر SemoLearningRepository) ──
@@ -1154,19 +1145,21 @@ object HerbAssistant {
      */
     fun mergeLearnedExamples(local: List<TrainedExample>, incoming: List<TrainedExample>): List<TrainedExample> {
         if (incoming.isEmpty()) return local
-        val merged = local.toMutableList()
-        val mergedWords = merged.map { richWordsOf(it.pattern) }.toMutableList()
-        incoming.forEach { candidate ->
+        val verified = ArrayList<TrainedExample>()
+        val verifiedWords = ArrayList<Set<String>>()
+        for (candidate in incoming) {
             val cWords = richWordsOf(candidate.pattern)
-            if (cWords.isEmpty()) return@forEach
-            val alreadyKnown = mergedWords.any { jaccard(it, cWords) >= AiConfig.trainedMatchThreshold }
-            if (!alreadyKnown) {
-                merged += candidate
-                mergedWords += cWords
+            if (cWords.isEmpty()) continue
+            val duplicate = verifiedWords.any { jaccard(it, cWords) >= AiConfig.trainedMatchThreshold }
+            if (!duplicate) {
+                verified += candidate
+                verifiedWords += cWords
             }
         }
-        if (merged.size == local.size) return local
-        return merged.takeLast(MAX_AUTO_LEARNED_EXAMPLES)
+        val capped = verified.takeLast(MAX_AUTO_LEARNED_EXAMPLES)
+        val same = capped.size == local.size &&
+            capped.indices.all { capped[it].pattern == local[it].pattern && capped[it].response == local[it].response }
+        return if (same) local else capped
     }
 
     // ── المقارنة المنظّمة (يُستخدم في بطاقات المقارنة بالشاشة) ─────────
@@ -2393,6 +2386,38 @@ object HerbAssistant {
     /** كلمات النص بعد توسيعها بالجذور والمرادفات (للمطابقة المعنوية). */
     fun expandedWords(text: String): Set<String> = richWordsOf(text)
 
+    fun dialectNormalize(text: String): String =
+        tokensOf(normalize(text)).joinToString(" ") { DialectNormalizer.apply(it) }
+
+    fun intentFields(question: String): Set<String> {
+        val intents = rankedIntents(normalize(question))
+        val out = LinkedHashSet<String>()
+        for (intent in intents) {
+            when (intent) {
+                "safety" -> { out += "التحذيرات"; out += "الأضرار" }
+                "usage" -> out += "الاستخدام"
+                "benefits" -> out += "الفوائد"
+            }
+        }
+        return out
+    }
+
+    private val chronicWordSet: Set<String> by lazy {
+        normSet("سكر", "سكري", "السكري", "ضغط", "قلب", "كلى", "كلية", "كبد", "مزمن", "مزمنة", "صرع", "ربو", "غدة", "سرطان", "جلطة", "كوليسترول", "فشل")
+    }
+
+    fun requiresDoctorNotice(question: String): Boolean {
+        val qNorm = normalize(question)
+        if (qNorm.isBlank()) return false
+        val forms = formsSetOf(qNorm)
+        return pregnancyWordSet.any { it in forms } ||
+            childWordSet.any { it in forms } ||
+            medicationWordSet.any { it in forms } ||
+            chronicWordSet.any { it in forms } ||
+            surgeryWordSet.any { it in forms } ||
+            ageNumberRe.containsMatchIn(qNorm)
+    }
+
     private const val SEMANTIC_MIN = 0.30
     private const val SEMANTIC_SCALE = 0.8
 
@@ -2409,19 +2434,11 @@ object HerbAssistant {
      * لا تمسّ الردود الفورية (تحية/حالة مدرَّبة/أزمة) ولا ردود "لم أجد" والتوضيح.
      */
     fun verifyReply(question: String, reply: AssistantReply): AssistantReply {
+        if (isSafetyCritical(question)) return reply
+        if (!requiresDoctorNotice(question)) return reply
         val text = reply.text
-        if (text.length < 60 || text.contains("لم أجد") || text.contains("لست متأكد")) return reply
-        if (hasTrainedMatch(question) || isSafetyCritical(question)) return reply
-        val qTokens = tokensOf(normalize(question)).map { ArabicLexicon.stripAl(it) }.toSet()
-        val sensitive = safetyContextWords.any { qTokens.contains(ArabicLexicon.stripAl(normalize(it))) }
-        if (!sensitive) return reply
-        val normText = normalize(text)
-        if (disclaimerMarkers.any { normText.contains(normalize(it)) }) return reply
-        return AssistantReply(
-            text + "\n\n⚕️ تنبيه: هذه معلومات عامة من الموسوعة وليست بديلاً عن استشارة الطبيب، " +
-                "خصوصاً مع الحمل أو الأمراض المزمنة أو تناول أدوية.",
-            reply.learnable
-        )
+        if (text.contains(SemoReplyPolicy.DOCTOR_NOTICE)) return reply
+        return AssistantReply(SemoReplyPolicy.appendNotice(text), reply.learnable)
     }
 
     private fun clarifyAnswer(candidates: List<Herb>): String {
