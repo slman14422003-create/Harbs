@@ -796,6 +796,14 @@ private fun SemoRadicalWipeCard(
     var loading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, ((Boolean) -> Unit) -> Unit>?>(null) }
+    val deletingText = tr("جارٍ الحذف…")
+    val deletedAllText = tr("تم الحذف نهائياً.")
+    val deletedOneText = tr("تم حذف الحالة نهائياً.")
+    val deleteFailedText = tr("فشل الحذف: تأكد من الإنترنت ومن تسجيل دخول المطوّر.")
+    val labelLearned = tr("كل الحالات المتعلَّمة")
+    val labelTrained = tr("كل الحالات المدرَّبة يدوياً")
+    val labelWeb = tr("كل ما تعلّمه سيمو من الإنترنت (أعشاب، أسماء بديلة، أسئلة بلا جواب)")
+    val labelAll = tr("كل ذاكرة سيمو (متعلَّم + مدرَّب + إنترنت)")
 
     fun norm(t: String) = com.salman.herbalencyclopedia.data.ai.normalize(t)
     fun load() {
@@ -815,9 +823,9 @@ private fun SemoRadicalWipeCard(
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null
-                    status = tr("جارٍ الحذف…")
+                    status = deletingText
                     action { ok ->
-                        status = if (ok) tr("تم الحذف نهائياً.") else tr("فشل الحذف: تأكد من الإنترنت ومن تسجيل دخول المطوّر.")
+                        status = if (ok) deletedAllText else deleteFailedText
                         if (remote != null) load()
                     }
                 }) { Text(tr("حذف نهائي"), color = MaterialTheme.colorScheme.error) }
@@ -861,9 +869,9 @@ private fun SemoRadicalWipeCard(
                             Text(tr("ج: ${r.response}"), style = MaterialTheme.typography.bodySmall, maxLines = 4)
                             Text("👍${r.upvotes}  👎${r.downvotes}  👤${r.voters}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(onClick = {
-                                status = tr("جارٍ الحذف…")
+                                status = deletingText
                                 onDeleteLearnedForever(r.id, r.pattern) { ok ->
-                                    status = if (ok) tr("تم حذف الحالة نهائياً.") else tr("فشل الحذف: تأكد من الإنترنت ومن تسجيل دخول المطوّر.")
+                                    status = if (ok) deletedOneText else deleteFailedText
                                     if (ok) remote = remote?.filterNot { it.id == r.id }
                                 }
                             }) { Text(tr("حذف نهائي"), color = MaterialTheme.colorScheme.error) }
@@ -872,11 +880,11 @@ private fun SemoRadicalWipeCard(
                 }
             }
             HorizontalDivider()
-            TextButton(onClick = { confirm = tr("كل الحالات المتعلَّمة") to onWipeLearned }) { Text(tr("مسح كل الحالات المتعلَّمة")) }
-            TextButton(onClick = { confirm = tr("كل الحالات المدرَّبة يدوياً") to onWipeTrained }) { Text(tr("مسح كل الحالات المدرَّبة")) }
-            TextButton(onClick = { confirm = tr("كل ما تعلّمه سيمو من الإنترنت (أعشاب، أسماء بديلة، أسئلة بلا جواب)") to onWipeWebKnowledge }) { Text(tr("مسح معرفة الإنترنت")) }
+            TextButton(onClick = { confirm = labelLearned to onWipeLearned }) { Text(tr("مسح كل الحالات المتعلَّمة")) }
+            TextButton(onClick = { confirm = labelTrained to onWipeTrained }) { Text(tr("مسح كل الحالات المدرَّبة")) }
+            TextButton(onClick = { confirm = labelWeb to onWipeWebKnowledge }) { Text(tr("مسح معرفة الإنترنت")) }
             Button(
-                onClick = { confirm = tr("كل ذاكرة سيمو (متعلَّم + مدرَّب + إنترنت)") to onWipeAll },
+                onClick = { confirm = labelAll to onWipeAll },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) { Text(tr("مسح كل ذاكرة سيمو")) }
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
