@@ -37,7 +37,7 @@ object LocalLlmManager {
     )
 
     const val MIN_TOTAL_RAM_BYTES = 3_500L * 1024 * 1024
-    private const val MIN_AVAILABLE_RAM_BYTES = 900L * 1024 * 1024
+    private const val MIN_AVAILABLE_RAM_BYTES = 250L * 1024 * 1024
     private const val MIN_VALID_FILE_BYTES = 20L * 1024 * 1024
 
     const val ERR_OFFLINE = "offline"
@@ -241,8 +241,10 @@ object LocalLlmManager {
         val am = ctx().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
+        // availMem يقيس المتاح حالياً فقط، والنظام يحرّر ذاكرة التطبيقات الخلفية عند الحاجة،
+        // لذلك نرفض فقط إذا كان النظام نفسه في وضع نقص الذاكرة والمتاح أقل من المطلوب.
         val needed = maxOf(MIN_AVAILABLE_RAM_BYTES, spec.approxSizeMb * 1024L * 1024L * 6 / 10)
-        return info.availMem >= needed
+        return !(info.lowMemory && info.availMem < needed)
     }
 
     suspend fun loadIfNeeded(): LocalLlmEngine? = withContext(Dispatchers.IO) {
@@ -252,8 +254,12 @@ object LocalLlmManager {
             val spec = selectedSpec()
             if (!isInstalled(spec)) return@withLock null
             if (!hasMemoryHeadroom(spec)) {
-                report("low_memory")
-                return@withLock null
+                // نمنح النظام لحظة لتحرير ذاكرة الخلفية ثم نعيد المحاولة مرة واحدة
+                kotlinx.coroutines.delay(1500)
+                if (!hasMemoryHeadroom(spec)) {
+                    report("low_memory")
+                    return@withLock null
+                }
             }
             try {
                 val created = current ?: LiteRtLmEngine(ctx())
