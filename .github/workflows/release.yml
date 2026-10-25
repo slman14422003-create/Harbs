@@ -24,6 +24,7 @@ jobs:
   release-public:
     runs-on: ubuntu-latest
     env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HAS_KEYSTORE_SECRET: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
 
     steps:

@@ -125,7 +125,7 @@ object LocalLlmManager {
             enabled = st.enabled,
             modelId = spec.id,
             installedBytes = installedBytes(spec),
-            hasToken = st.hfToken.isNotBlank(),
+            hasToken = token().isNotBlank(),
             partialBytes = if (isInstalled(spec)) 0L else partFile(spec).let { if (it.exists()) it.length() else 0L }
         )
     }
@@ -151,7 +151,7 @@ object LocalLlmManager {
         refresh()
     }
 
-    fun token(): String = store?.hfToken ?: ""
+    fun token(): String = (store?.hfToken ?: "").ifBlank { LocalLlmSecrets.HF_TOKEN }
 
     fun startDownload() {
         val st = store ?: return
@@ -173,7 +173,7 @@ object LocalLlmManager {
             try {
                 var lastTs = System.currentTimeMillis()
                 var lastBytes = _status.value.downloadedBytes
-                downloader.download(spec, st.hfToken, modelFile(spec)) { done, total ->
+                downloader.download(spec, token(), modelFile(spec)) { done, total ->
                     val now = System.currentTimeMillis()
                     val dt = now - lastTs
                     var speed = _status.value.speedBytesPerSec
