@@ -7,7 +7,9 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -24,6 +26,7 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
     private val appContext = context.applicationContext
     private val lock = Any()
     private var engine: Engine? = null
+    @Volatile private var foldSystem = false
 
     override val isLoaded: Boolean
         get() = synchronized(lock) { engine != null }
@@ -31,6 +34,7 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
     override fun load(modelPath: String, preferGpu: Boolean) {
         synchronized(lock) {
             if (engine != null) return
+            foldSystem = File(modelPath).name.lowercase().contains("qwen")
             if (preferGpu) {
                 // GPU يخفّف الحمل عن المعالج كثيراً؛ إن فشل نرجع للمعالج بلا خطأ للمستخدم.
                 val gpu = runCatching {
@@ -68,16 +72,45 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
 
     override fun generate(systemPrompt: String, userPrompt: String): Flow<String> = flow {
         val current = synchronized(lock) { engine } ?: throw IllegalStateException("model not loaded")
-        val conversationConfig = ConversationConfig(
-            systemInstruction = Contents.of(systemPrompt),
-            samplerConfig = SamplerConfig(topK = 10, topP = 0.95, temperature = 0.2)
-        )
-        current.createConversation(conversationConfig).use { conversation ->
-            conversation.sendMessageAsync(userPrompt).collect { message ->
-                emit(message.toString())
+        var emitted = false
+        try {
+            runConversation(current, systemPrompt, userPrompt, foldSystem) {
+                emitted = true
+                emit(it)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val templateFailure = e.message?.contains("template", ignoreCase = true) == true
+            if (!emitted && !foldSystem && templateFailure) {
+                foldSystem = true
+                runConversation(current, systemPrompt, userPrompt, true) { emit(it) }
+            } else {
+                throw e
             }
         }
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun runConversation(
+        current: Engine,
+        systemPrompt: String,
+        userPrompt: String,
+        fold: Boolean,
+        onChunk: suspend (String) -> Unit
+    ) {
+        val sampler = SamplerConfig(topK = 10, topP = 0.95, temperature = 0.2)
+        val conversationConfig = if (fold) {
+            ConversationConfig(samplerConfig = sampler)
+        } else {
+            ConversationConfig(systemInstruction = Contents.of(systemPrompt), samplerConfig = sampler)
+        }
+        val message = if (fold) systemPrompt + "\n\n" + userPrompt else userPrompt
+        current.createConversation(conversationConfig).use { conversation ->
+            conversation.sendMessageAsync(message).collect { chunk ->
+                onChunk(chunk.toString())
+            }
+        }
+    }
 
     override fun release() {
         synchronized(lock) {

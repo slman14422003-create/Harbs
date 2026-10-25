@@ -123,6 +123,7 @@ object LocalRephraser {
             LocalLlmManager.report("timeout")
             return null
         }
+        if (gotToken.get() && LocalLlmManager.status.value.diagnostic != null) LocalLlmManager.report(null)
         return RephraseValidator.stripThinking(buffer.toString())
     }
 

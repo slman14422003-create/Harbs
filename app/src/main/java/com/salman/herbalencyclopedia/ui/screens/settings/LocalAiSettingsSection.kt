@@ -313,7 +313,8 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
                                 }
                                 status.diagnostic?.let { d ->
                                     Text(
-                                        tr("آخر محاولة لم تنجح") + ": " + d,
+                                        if (showAdvanced) tr("آخر محاولة لم تنجح") + ": " + d
+                                        else tr("تعذّر تشغيل الذكاء في آخر محاولة، وسيستخدم سيمو الردود العادية من الموسوعة."),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )

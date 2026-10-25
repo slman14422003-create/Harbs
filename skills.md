@@ -29,3 +29,9 @@
 - Read animated State inside draw or graphicsLayer lambdas to avoid per-frame recomposition.
 - Continuous animations are disabled when rememberSmoothMotionAllowed() is false.
 - ChatMessage.streamed prevents the typewriter reveal after live streaming.
+
+## qwen-template-error
+- Error: "Failed to apply template: tried to use + operator on unsupported types string and sequence".
+- Cause: Contents.of(systemPrompt) is sent as a list of parts, but the Qwen chat template concatenates the system content as a plain string.
+- Fix: LocalLlmEngine folds the system prompt into the user message for qwen models, and auto-retries folded if any template error appears before output.
+- The settings screen shows raw diagnostics only to admin; regular users get a friendly message. The diagnostic is cleared after a successful generation.
