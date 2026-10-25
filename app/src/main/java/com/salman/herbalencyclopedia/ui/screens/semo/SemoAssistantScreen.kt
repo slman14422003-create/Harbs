@@ -1,7 +1,27 @@
 package com.salman.herbalencyclopedia.ui.screens.semo
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -111,6 +131,7 @@ private data class ChatMessage(
     val expanded: Boolean = false,
     val suggestions: List<String> = emptyList(),
     val streaming: Boolean = false,
+    val streamed: Boolean = false,
     val id: Long = System.nanoTime()
 )
 
@@ -246,7 +267,7 @@ fun SemoAssistantScreen(
                         if (smoothAllowed && placeholderId != null && now - lastPartialUiUpdate >= 80L) {
                             lastPartialUiUpdate = now
                             messages = messages.map { msg ->
-                                if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true) else msg
+                                if (msg.id == placeholderId) msg.copy(text = partial, isPlaceholder = false, streaming = true, streamed = true) else msg
                             }
                         }
                     },
@@ -335,15 +356,33 @@ fun SemoAssistantScreen(
         if (lastIndex >= 0) chatListState.animateScrollToItem(lastIndex)
     }
 
+    Box(Modifier.fillMaxSize()) {
+    SemoBackdrop(thinking = isThinking)
     Scaffold(
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             GlassTopBar(title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    AssistantAvatar(size = 26.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(tr("سيمو المساعد"))
+                    SemoOrb(diameter = 36.dp, thinking = isThinking)
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(tr("سيمو المساعد"), fontWeight = FontWeight.SemiBold)
+                        AnimatedContent(
+                            targetState = isThinking,
+                            transitionSpec = {
+                                (fadeIn(tween(220)) + slideInVertically { it / 2 }) togetherWith
+                                    (fadeOut(tween(140)) + slideOutVertically { -it / 2 })
+                            },
+                            label = "semoSubtitle"
+                        ) { busy ->
+                            Text(
+                                if (busy) tr("يفكّر ويبحث في الموسوعة…") else tr("جاهز لمساعدتك"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }, navigationIcon = {
                 GlassIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("رجوع")) }
@@ -475,43 +514,16 @@ fun SemoAssistantScreen(
                 }
             }
 
-            HorizontalDivider()
-
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (attached.isEmpty()) tr("اسأل سيمو عن أي عشبة...") else tr("اسأل عن ${attached.joinToString(" أو ") { it.name }}...")) },
-                    shape = RoundedCornerShape(24.dp),
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { sendMessage(inputText) })
-                )
-                // زر إرسال بلون الهوية الصريح عند وجود نص، ورمادي هادئ حين يكون
-                // معطّلاً — بدل زجاج باهت لا يُفرَّق فيه بين الحالتين.
-                val canSend = inputText.isNotBlank() && !isThinking
-                FilledIconButton(
-                    onClick = { sendMessage(inputText) },
-                    enabled = canSend,
-                    modifier = Modifier.size(48.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    )
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, tr("إرسال"))
-                }
-            }
+            SemoInputBar(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = if (attached.isEmpty()) tr("اسأل سيمو عن أي عشبة...") else tr("اسأل عن ${attached.joinToString(" أو ") { it.name }}..."),
+                canSend = inputText.isNotBlank() && !isThinking,
+                thinking = isThinking,
+                onSend = { sendMessage(inputText) }
+            )
         }
+    }
     }
 
     if (showAttachPicker) {
@@ -527,36 +539,52 @@ fun SemoAssistantScreen(
     }
 }
 
-/**
- * حالة الترحيب الأولى قبل أي رسالة: تشرح لسيمو نفسه بإيجاز وتعرض اقتراحات
- * سريعة جاهزة للنقر، مبنية على ما هو مرفق فعلياً (أو عيّنة من الموسوعة إن
- * لم يُرفق شيء) دون إجبار المستخدم على أي اختيار مسبق.
- */
 @Composable
 private fun WelcomeState(attached: List<Herb>, allHerbs: List<Herb>, onSuggestionClick: (String) -> Unit) {
+    val smooth = rememberSmoothMotionAllowed()
+    val bobState: State<Float>? = if (smooth) {
+        val t = rememberInfiniteTransition(label = "welcomeBob")
+        t.animateFloat(
+            initialValue = -1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2600, easing = AppMotion.Smooth), RepeatMode.Reverse),
+            label = "welcomeBobValue"
+        )
+    } else null
     Column(
         Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        AssistantAvatar(size = 64.dp)
-        Spacer(Modifier.height(16.dp))
-        Text(tr("أهلاً، أنا سيمو 👋"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        RevealIn(delayMs = 0) {
+            SemoOrb(
+                diameter = 132.dp,
+                modifier = Modifier.graphicsLayer { translationY = (bobState?.value ?: 0f) * 6.dp.toPx() }
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        RevealIn(delayMs = 180) {
+            Text(tr("أهلاً، أنا سيمو 👋"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
         Spacer(Modifier.height(6.dp))
-        Text(
-            tr("اسألني عن أي عشبة في الموسوعة، أو اطلب مقارنة بين أكثر من عشبة مباشرة داخل سؤالك — بلا اتصال إنترنت وبلا أي حظر على الإجابة."),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-        )
-        Spacer(Modifier.height(20.dp))
+        RevealIn(delayMs = 300) {
+            Text(
+                tr("اسألني عن أي عشبة في الموسوعة، أو اطلب مقارنة بين أكثر من عشبة مباشرة داخل سؤالك — بلا اتصال إنترنت وبلا أي حظر على الإجابة."),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+        Spacer(Modifier.height(22.dp))
         val suggestions = remember(attached, allHerbs) { HerbAssistant.quickSuggestions(attached, allHerbs) }
-        // عرض موحّد كامل لكل اقتراح بدل بطاقات بعروض مختلفة حسب طول النص.
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            suggestions.forEach { suggestion ->
-                SuggestionCard(suggestion) { onSuggestionClick(suggestion) }
+            suggestions.forEachIndexed { index, suggestion ->
+                RevealIn(delayMs = 460 + index * 110) {
+                    SuggestionCard(suggestion) { onSuggestionClick(suggestion) }
+                }
             }
         }
     }
@@ -564,18 +592,37 @@ private fun WelcomeState(attached: List<Herb>, allHerbs: List<Herb>, onSuggestio
 
 @Composable
 private fun SuggestionCard(text: String, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressScale by com.salman.herbalencyclopedia.ui.theme.rememberPressScale(source, 0.96f)
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        interactionSource = source,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)),
+        border = BorderStroke(1.dp, Brush.linearGradient(listOf(primary.copy(alpha = 0.4f), Color.Transparent, tertiary.copy(alpha = 0.25f))))
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(primary, tertiary))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
             Text(tr(text), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         }
     }
@@ -638,8 +685,37 @@ private fun ChatBubble(
     onOpenHerb: (String) -> Unit = {},
     onSuggestion: (String) -> Unit = {}
 ) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val display = tr(message.text)
+    val canReveal = !message.isUser && !message.isPlaceholder && !message.streaming && !message.streamed
+    val shown = rememberRevealedLength(message.id, display.length, canReveal)
+    val visibleText = if (shown >= display.length) display else display.take(shown)
+    val typing = !message.isUser && !message.isPlaceholder && (message.streaming || visibleText.length < display.length)
+    val caretAlpha = if (typing) {
+        val t = rememberInfiniteTransition(label = "caret")
+        val a by t.animateFloat(
+            initialValue = 0.15f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+            label = "caretAlpha"
+        )
+        a
+    } else 0f
+    val annotated = buildAnnotatedString {
+        append(visibleText)
+        if (typing) {
+            withStyle(SpanStyle(color = primary.copy(alpha = caretAlpha))) { append(" ▍") }
+        }
+    }
+    val bubbleShape = RoundedCornerShape(
+        topStart = 18.dp, topEnd = 18.dp,
+        bottomStart = if (message.isUser) 18.dp else 4.dp,
+        bottomEnd = if (message.isUser) 4.dp else 18.dp
+    )
+
     Column(
-        modifier.fillMaxWidth(),
+        modifier.bubbleEntrance(message.id, message.isUser).fillMaxWidth(),
         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
     ) {
         Row(
@@ -647,76 +723,88 @@ private fun ChatBubble(
             horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
         ) {
             if (!message.isUser) {
-                AssistantAvatar(size = 28.dp)
-                Spacer(Modifier.width(6.dp))
+                SemoOrb(diameter = 30.dp, animated = false)
+                Spacer(Modifier.width(8.dp))
             }
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 16.dp, topEnd = 16.dp,
-                    bottomStart = if (message.isUser) 16.dp else 4.dp,
-                    bottomEnd = if (message.isUser) 4.dp else 16.dp
-                ),
-                color = if (message.isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.widthIn(max = 300.dp)
-            ) {
-                Text(
-                    // الأهم هنا: message.text هو رد سيمو الفعلي (نص ديناميكي
-                    // يُبنى محلياً من بيانات العشبة، وليس من القاموس الثابت)،
-                    // فيمر عبر ترجمة جوجل الحيّة تلقائياً (وليس القاموس) عند
-                    // اختيار الإنجليزية — هذا هو ما يجعل ردود سيمو نفسها
-                    // مترجمة أيضاً وليس فقط أزرار الشاشة.
-                    tr(message.text),
-                    modifier = Modifier
+            if (message.isUser) {
+                Box(
+                    Modifier
+                        .widthIn(max = 300.dp)
+                        .clip(bubbleShape)
+                        .background(Brush.linearGradient(listOf(primary, lerp(primary, tertiary, 0.55f))))
                         .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .alpha(if (message.isPlaceholder) 0.75f else 1f),
-                    color = if (message.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    style = if (message.isPlaceholder) {
-                        MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                ) {
+                    Text(display, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                Surface(
+                    shape = bubbleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                    border = BorderStroke(
+                        1.dp,
+                        Brush.linearGradient(listOf(primary.copy(alpha = 0.5f), Color.Transparent, tertiary.copy(alpha = 0.3f)))
+                    ),
+                    modifier = Modifier.widthIn(max = 300.dp).animateContentSize(tween(220))
+                ) {
+                    if (message.isPlaceholder) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ShimmerText(display, Modifier.weight(1f, fill = false), MaterialTheme.typography.bodyMedium)
+                            WaveDots()
+                        }
                     } else {
-                        MaterialTheme.typography.bodyMedium
+                        Text(
+                            annotated,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
-                )
+                }
             }
         }
-        // ═══ ميزة أُبلغ عن طلبها: زر نسخ على ردود سيمو، كي يقدر أي مستخدم
-        // ينسخ نص الرد كاملاً (مثلاً لمشاركته خارج التطبيق) ═══
-        // يظهر على كل رد فعلي من سيمو (لا رسائل المستخدم نفسه)، ولا يظهر
-        // على فقاعة "أفكّر وأبحث..." المؤقتة (message.isPlaceholder) لأن
-        // نصها ليس إجابة فعلية بعد وليس هناك ما يُنسخ فائدة منه.
-        // ملاحظة عن التنبيه بعد النسخ: أندرويد 13 (API 33) فما فوق يعرض
-        // تنبيهاً نظامياً تلقائياً عند أي نسخ للحافظة (والتطبيق مستهدَف هنا
-        // لـ targetSdk 36، فوق هذا الحد)، فإضافة Toast خاص بنا فوقه يعني
-        // تنبيهين مكرَّرين للمستخدم لنفس الحدث — لذا نعرض Toast خاصاً بنا
-        // فقط على الأجهزة الأقدم من API 33 التي لا تملك هذا التنبيه التلقائي.
         if (!message.isUser && !message.isPlaceholder && !message.streaming) {
             val clipboardManager = LocalClipboardManager.current
             val copyContext = LocalContext.current
-            // يُحسَب هنا (داخل نطاق @Composable، حيث tr() قابل للاستدعاء)
-            // لا داخل onClick أدناه (نطاق عادي غير Composable لا يمكن
-            // استدعاء tr() بداخله مباشرة).
             val copiedToastText = tr("تم نسخ الرد")
+            var copied by remember { mutableStateOf(false) }
+            LaunchedEffect(copied) {
+                if (copied) {
+                    delay(1600)
+                    copied = false
+                }
+            }
             Row(
-                Modifier.padding(start = 34.dp, top = 4.dp),
+                Modifier.padding(start = 38.dp, top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 GlassIconButton(
                     onClick = {
                         clipboardManager.setText(AnnotatedString(message.text))
+                        copied = true
                         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-                            // راجع التعليق أعلى هذه الكتلة: تنبيهنا الخاص فقط
-                            // لما قبل API 33، بنفس نمط tr() المستخدم بباقي
-                            // نصوص هذه الشاشة (لا موارد strings.xml منفصلة).
-                            android.widget.Toast.makeText(
-                                copyContext,
-                                copiedToastText,
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
+                            android.widget.Toast.makeText(copyContext, copiedToastText, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     },
-                    size = 26.dp
+                    size = 28.dp
                 ) {
-                    Icon(Icons.Filled.ContentCopy, tr("نسخ الرد"), modifier = Modifier.size(14.dp))
+                    AnimatedContent(
+                        targetState = copied,
+                        transitionSpec = {
+                            (scaleIn(tween(200)) + fadeIn(tween(200))) togetherWith (scaleOut(tween(120)) + fadeOut(tween(120)))
+                        },
+                        label = "copyIcon"
+                    ) { done ->
+                        if (done) {
+                            Icon(Icons.Filled.Check, tr("تم نسخ الرد"), tint = primary, modifier = Modifier.size(15.dp))
+                        } else {
+                            Icon(Icons.Filled.ContentCopy, tr("نسخ الرد"), modifier = Modifier.size(15.dp))
+                        }
+                    }
                 }
                 if (message.learnable) {
                     when (message.feedback) {
@@ -726,69 +814,81 @@ private fun ChatBubble(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            GlassIconButton(onClick = { onRate(true) }, size = 26.dp) {
-                                Icon(Icons.Filled.ThumbUp, tr("مفيدة"), modifier = Modifier.size(14.dp))
+                            GlassIconButton(onClick = { onRate(true) }, size = 28.dp) {
+                                Icon(Icons.Filled.ThumbUp, tr("مفيدة"), modifier = Modifier.size(15.dp))
                             }
-                            GlassIconButton(onClick = { onRate(false) }, size = 26.dp) {
-                                Icon(Icons.Filled.ThumbDown, tr("غير مفيدة"), modifier = Modifier.size(14.dp))
+                            GlassIconButton(onClick = { onRate(false) }, size = 28.dp) {
+                                Icon(Icons.Filled.ThumbDown, tr("غير مفيدة"), modifier = Modifier.size(15.dp))
                             }
                         }
-                        true -> Text(
-                            tr("🌱 شكراً، سُجّل تقييمك. تُعتمد الإجابة بعد تأكيدها من ٣ أجهزة مختلفة."),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        false -> Text(
-                            tr("تم، لن يعتمد سيمو على هذه الإجابة تحديداً مرة أخرى."),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        true -> AppearOnce {
+                            Text(
+                                tr("🌱 شكراً، سُجّل تقييمك. تُعتمد الإجابة بعد تأكيدها من ٣ أجهزة مختلفة."),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        false -> AppearOnce {
+                            Text(
+                                tr("تم، لن يعتمد سيمو على هذه الإجابة تحديداً مرة أخرى."),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
         }
         if (!message.isUser && !message.isPlaceholder && !message.streaming) {
             if (message.fullText != null && !message.expanded) {
-                TextButton(onClick = onExpand, modifier = Modifier.padding(start = 30.dp)) {
+                TextButton(onClick = onExpand, modifier = Modifier.padding(start = 34.dp)) {
                     Text(tr("اشرح أكثر"), style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (message.sources.isNotEmpty()) {
-                Text(
-                    tr("المصدر من الموسوعة:"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 34.dp, top = 4.dp)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(start = 34.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(message.sources) { source ->
-                        val sectionLabel = tr(SemoReplyPolicy.sourceLabel(source.field))
-                        AssistChip(
-                            onClick = { onOpenHerb(source.herbId) },
-                            label = { Text(source.herbName + " · " + sectionLabel, style = MaterialTheme.typography.labelSmall) }
+                AppearOnce {
+                    Column {
+                        Text(
+                            tr("المصدر من الموسوعة:"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 38.dp, top = 4.dp)
                         )
+                        LazyRow(
+                            contentPadding = PaddingValues(start = 38.dp, end = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(message.sources) { source ->
+                                val sectionLabel = tr(SemoReplyPolicy.sourceLabel(source.field))
+                                AssistChip(
+                                    onClick = { onOpenHerb(source.herbId) },
+                                    label = { Text(source.herbName + " · " + sectionLabel, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
                     }
                 }
             }
             if (message.suggestions.isNotEmpty()) {
-                Text(
-                    tr("هل تقصد:"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 34.dp, top = 4.dp)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(start = 34.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(message.suggestions) { name ->
-                        AssistChip(
-                            onClick = { onSuggestion(name) },
-                            label = { Text(name, style = MaterialTheme.typography.labelSmall) }
+                AppearOnce {
+                    Column {
+                        Text(
+                            tr("هل تقصد:"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 38.dp, top = 4.dp)
                         )
+                        LazyRow(
+                            contentPadding = PaddingValues(start = 38.dp, end = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(message.suggestions) { name ->
+                                AssistChip(
+                                    onClick = { onSuggestion(name) },
+                                    label = { Text(name, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -796,79 +896,33 @@ private fun ChatBubble(
     }
 }
 
-/**
- * ═══ إصلاح: نبضة "سيمو يكتب…" كانت الحركة المستمرة الوحيدة بالتطبيق التي
- * تتجاهل وضع الأداء/معدل التحديث الفعلي (قارن بـ[rememberSmoothMotionAllowed]
- * وطريقة استخدامها في [com.salman.herbalencyclopedia.ui.theme.staggeredEntrance])
- * — كانت تدور بلا توقف حتى في الوضع الاقتصادي أو على شاشة منخفضة المعدل،
- * رغم أن كل حركة متصلة أخرى بالتطبيق تحترم هذا الشرط. كما كانت مدتها
- * ومنحناها رقمين محليين مستقلّين (tween(600) بمنحنى Compose الافتراضي)
- * بدل الاعتماد على [AppMotion] الموحّد كبقية حركات التطبيق. الآن: تستخدم
- * نفس منحنى ومدة [AppMotion.smooth]/[AppMotion.Slow] المستخدمة بأماكن
- * أخرى، وتتوقف كلياً (نص ثابت بلا نبض) حين لا يُسمح بالحركة المتصلة —
- * تماماً كسلوك [staggeredEntrance] في الحالة نفسها.
- */
 @Composable
 private fun TypingBubble(modifier: Modifier = Modifier) {
-    val smoothAllowed = rememberSmoothMotionAllowed()
-    // ثلاث نقاط متتابعة النبض (مؤشر كتابة مألوف) بدل نص يومض؛ تتوقف عند
-    // عدم السماح بالحركة المتصلة كما بقية حركات التطبيق.
-    val transition = if (smoothAllowed) rememberInfiniteTransition(label = "typing") else null
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-        AssistantAvatar(size = 28.dp)
-        Spacer(Modifier.width(6.dp))
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    Row(
+        modifier.bubbleEntrance("typing", false).fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SemoOrb(diameter = 34.dp, thinking = true)
+        Spacer(Modifier.width(8.dp))
         Surface(
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+            border = BorderStroke(
+                1.dp,
+                Brush.linearGradient(listOf(primary.copy(alpha = 0.5f), Color.Transparent, tertiary.copy(alpha = 0.3f)))
+            )
         ) {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(3) { i ->
-                    val dotAlpha = if (transition != null) {
-                        val a by transition.animateFloat(
-                            initialValue = 0.25f,
-                            targetValue = 1f,
-                            animationSpec = infiniteRepeatable(
-                                androidx.compose.animation.core.tween(520, easing = AppMotion.Smooth),
-                                RepeatMode.Reverse,
-                                initialStartOffset = androidx.compose.animation.core.StartOffset(i * 170)
-                            ),
-                            label = "typingDot$i"
-                        )
-                        a
-                    } else 0.7f
-                    Box(
-                        Modifier
-                            .size(8.dp)
-                            .alpha(dotAlpha)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
-            }
+            Box(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) { WaveDots() }
         }
     }
 }
 
 @Composable
 internal fun AssistantAvatar(size: androidx.compose.ui.unit.Dp) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            Icons.Filled.AutoAwesome,
-            null,
-            tint = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.size(size * 0.55f)
-        )
-    }
+    SemoOrb(diameter = size, animated = size >= 64.dp)
 }
 
 private fun buildChatShareText(messages: List<ChatMessage>): String = buildString {

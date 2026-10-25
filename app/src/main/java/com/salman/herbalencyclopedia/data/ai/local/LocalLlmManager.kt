@@ -31,7 +31,9 @@ object LocalLlmManager {
         val modelId: String = LocalLlmModels.default.id,
         val installedBytes: Long = 0L,
         val hasToken: Boolean = false,
-        val diagnostic: String? = null
+        val diagnostic: String? = null,
+        val partialBytes: Long = 0L,
+        val speedBytesPerSec: Long = 0L
     )
 
     const val MIN_TOTAL_RAM_BYTES = 3_500L * 1024 * 1024
@@ -75,6 +77,17 @@ object LocalLlmManager {
 
     fun selectedSpec(): LocalModelSpec = LocalLlmModels.byId(store?.modelId)
 
+    fun recommendedSpec(context: Context): LocalModelSpec {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val total = if (am != null) {
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            info.totalMem
+        } else 0L
+        val bigEnough = total >= LocalLlmModels.GEMMA4_E2B.minTotalRamMb * 1024L * 1024L
+        return if (bigEnough) LocalLlmModels.GEMMA4_E2B else LocalLlmModels.QWEN3_06B
+    }
+
     fun modelFile(spec: LocalModelSpec): File = File(File(ctx().filesDir, "local_llm"), spec.fileName)
 
     fun partFile(spec: LocalModelSpec): File = File(File(ctx().filesDir, "local_llm"), spec.fileName + ".part")
@@ -112,7 +125,8 @@ object LocalLlmManager {
             enabled = st.enabled,
             modelId = spec.id,
             installedBytes = installedBytes(spec),
-            hasToken = st.hfToken.isNotBlank()
+            hasToken = st.hfToken.isNotBlank(),
+            partialBytes = if (isInstalled(spec)) 0L else partFile(spec).let { if (it.exists()) it.length() else 0L }
         )
     }
 
@@ -151,18 +165,31 @@ object LocalLlmManager {
             phase = Phase.DOWNLOADING,
             errorCode = null,
             downloadedBytes = if (partFile(spec).exists()) partFile(spec).length() else 0L,
-            totalBytes = spec.approxSizeMb * 1024L * 1024L
+            totalBytes = spec.approxSizeMb * 1024L * 1024L,
+            speedBytesPerSec = 0L
         )
+        LocalLlmDownloadService.start(ctx())
         downloadJob = scope.launch {
             try {
+                var lastTs = System.currentTimeMillis()
+                var lastBytes = _status.value.downloadedBytes
                 downloader.download(spec, st.hfToken, modelFile(spec)) { done, total ->
-                    _status.value = _status.value.copy(downloadedBytes = done, totalBytes = total)
+                    val now = System.currentTimeMillis()
+                    val dt = now - lastTs
+                    var speed = _status.value.speedBytesPerSec
+                    if (dt >= 1000L) {
+                        val instant = ((done - lastBytes) * 1000L / dt).coerceAtLeast(0L)
+                        speed = if (speed == 0L) instant else (speed * 0.7 + instant * 0.3).toLong()
+                        lastTs = now
+                        lastBytes = done
+                    }
+                    _status.value = _status.value.copy(downloadedBytes = done, totalBytes = total, speedBytesPerSec = speed)
                 }
-                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = null)
+                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = null, speedBytesPerSec = 0L)
                 st.enabled = true
                 refresh()
             } catch (e: CancellationException) {
-                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED)
+                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, speedBytesPerSec = 0L)
                 refresh()
                 throw e
             } catch (e: LocalLlmDownloader.DownloadException) {
@@ -173,10 +200,10 @@ object LocalLlmManager {
                     LocalLlmDownloader.DownloadException.Kind.SIZE_MISMATCH -> ERR_SIZE
                     LocalLlmDownloader.DownloadException.Kind.HTTP -> ERR_NETWORK
                 }
-                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = code)
+                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = code, speedBytesPerSec = 0L)
                 refresh()
             } catch (e: Throwable) {
-                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = ERR_OTHER)
+                _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = ERR_OTHER, speedBytesPerSec = 0L)
                 refresh()
             }
         }
@@ -197,7 +224,7 @@ object LocalLlmManager {
             runCatching { partFile(spec).delete() }
             st.enabled = false
             _status.value = _status.value.copy(
-                phase = Phase.NOT_INSTALLED, errorCode = null, downloadedBytes = 0L, totalBytes = 0L
+                phase = Phase.NOT_INSTALLED, errorCode = null, downloadedBytes = 0L, totalBytes = 0L, speedBytesPerSec = 0L
             )
             refresh()
         }

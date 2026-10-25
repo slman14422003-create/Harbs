@@ -10,3 +10,22 @@
 ## build-notes
 - Flavor full: gradle :app:assembleFullRelease
 - Workflow release-full uses MANUAL_VNAME and VCODE; bump both per release.
+
+## local-ai-background-download
+- Files: data/ai/local/LocalLlmDownloadService.kt (foreground service, dataSync), LocalLlmManager.kt (status: partialBytes, speedBytesPerSec; recommendedSpec; startDownload starts service).
+- Flow: manager keeps the download job in its own scope; the service only shows the notification and watches LocalLlmManager.status, then stops itself when phase leaves DOWNLOADING.
+- Pause = cancelDownload (keeps .part, resume uses HTTP Range). Delete removes .part and model.
+- Manifest: service entry with foregroundServiceType dataSync (permissions already declared).
+- Notification permission is requested in LocalAiSettingsSection before download starts (Android 13+).
+
+## settings-local-ai-ui
+- LocalAiSettingsSection: non-admin sees no model names; model auto-picked by RAM via recommendedSpec.
+- Hero states: BLOCKED, IDLE, PARTIAL, DOWNLOADING, READY (AnimatedContent). Steps timeline and FAQ are state-driven.
+- Developer options (model chips, token, eval) only when BuildConfig.HAS_ADMIN and isAdmin.
+
+## semo-screen-visuals
+- New file ui/screens/semo/SemoVisuals.kt: SemoBackdrop, SemoOrb, ShimmerText, WaveDots, bubbleEntrance, rememberRevealedLength, RevealIn, AppearOnce, SemoInputBar.
+- Rule: never name a composable parameter "size" when it is used inside a Canvas lambda (shadows DrawScope.size). Use "diameter".
+- Read animated State inside draw or graphicsLayer lambdas to avoid per-frame recomposition.
+- Continuous animations are disabled when rememberSmoothMotionAllowed() is false.
+- ChatMessage.streamed prevents the typewriter reveal after live streaming.

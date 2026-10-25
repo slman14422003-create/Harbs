@@ -62,6 +62,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".data.ai.local.LocalLlmDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- يبدأ تحميل التحديث مباشرة من زر "تحميل" داخل إشعار "تحديث
              متوفر" نفسه (لوحة الإشعارات)، بلا فتح أي واجهة — راجع
              UpdateNotifier وUpdateDownloadActionReceiver. غير مُصدَّر
