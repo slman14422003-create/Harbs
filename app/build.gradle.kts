@@ -151,6 +151,10 @@ android {
             buildConfigField("boolean", "HAS_ADMIN", "false")
             // بصمة تطبيق مختلفة كي تُنصَّب النسختان على نفس الجهاز معاً بلا تعارض
             applicationIdSuffix = ".user"
+            // Size: no x86/x86_64 native libs in the public APK (no real phones use them).
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
         }
     }
 
@@ -182,13 +186,12 @@ android {
         buildConfig = true
     }
 
-    // قاعدة بيانات القاموس المحلي (assets/lexicon/ar_synonyms.db) تُستثنى من
-    // ضغط الـ APK الداخلي عمداً: هي أصلاً ملف ثنائي (SQLite) لا يستفيد من
-    // إعادة الضغط (لا يصغر تقريباً)، وإبقاؤها بلا ضغط داخل الـ APK يجعل
-    // نسخها إلى تخزين التطبيق عند الإقلاع مجرد نسخ بايتات مباشر وأسرع بلا أي
-    // خطوة فكّ ضغط إضافية في وقت التشغيل — أبسط وأكثر ضماناً.
+    // Size: the 19 MB lexicon SQLite db compresses to about 6.5 MB with deflate.
+    // DictionaryLexicon reads it with assets.open(), which handles compressed assets,
+    // so it is no longer stored raw. Only the two UI languages of the app are kept
+    // from library resources (AppLanguage has Arabic and English only).
     androidResources {
-        noCompress += "db"
+        localeFilters += listOf("ar", "en")
     }
 
     testOptions {
@@ -196,6 +199,10 @@ android {
     }
 
     packaging {
+        // Size: compress native libs inside the APK (the LiteRT-LM engine is the largest part).
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"

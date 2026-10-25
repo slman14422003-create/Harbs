@@ -122,9 +122,12 @@ fun SettingsScreen(
     onDownloadUpdate: (android.content.Context, AppUpdateInfo) -> Unit,
     onInstallUpdate: (android.content.Context) -> Unit,
     onCancelDownload: (android.content.Context) -> Unit = {},
-    herbsForEval: List<com.salman.herbalencyclopedia.data.model.Herb> = emptyList()
+    onLocalAiClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val localAiVisible = remember(performanceMode) {
+        com.salman.herbalencyclopedia.data.ai.local.LocalLlmGate.isAvailable(context, !performanceMode.isHighQuality)
+    }
     val currentVersionName = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
             .getOrNull() ?: "—"
@@ -235,8 +238,18 @@ fun SettingsScreen(
                 }
             }
 
-            item {
-                LocalAiSettingsSection(performanceMode = performanceMode, isAdmin = isAdmin, herbs = herbsForEval)
+            if (localAiVisible) {
+                item(key = "local_ai_entry") {
+                    SettingsSection(title = tr("الذكاء المحلي (تجريبي)")) {
+                        ActionRow(
+                            icon = Icons.Filled.AutoAwesome,
+                            iconTint = Color(0xFF2E7D32),
+                            title = tr("تنزيل نماذج سيمو المحلي"),
+                            subtitle = tr("ذكاء سيمو بدون إنترنت — التنزيل والإدارة في شاشة مستقلة"),
+                            onClick = onLocalAiClick
+                        )
+                    }
+                }
             }
 
             item {

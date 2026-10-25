@@ -94,7 +94,7 @@ object LocalLlmManager {
             created.gpuDisabled = true
             _status.value = _status.value.copy(errorCode = ERR_CRASHED)
         }
-        refresh()
+        scope.launch { refresh() }
     }
 
     private fun ctx(): Context = appContext ?: throw IllegalStateException("LocalLlmManager not initialised")
@@ -134,15 +134,10 @@ object LocalLlmManager {
     fun installedBytes(spec: LocalModelSpec): Long = if (isInstalled(spec)) modelFile(spec).length() else 0L
 
     fun supportReason(context: Context, ecoMode: Boolean, spec: LocalModelSpec = selectedSpec()): String? {
-        if (Build.SUPPORTED_ABIS.none { it == "arm64-v8a" }) return "الجهاز غير مدعوم: يتطلب معالج ARM بـ64 بت"
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        if (am != null) {
-            if (am.isLowRamDevice) return "الجهاز ضعيف الذاكرة"
-            val info = ActivityManager.MemoryInfo()
-            am.getMemoryInfo(info)
-            if (info.totalMem < spec.minTotalRamMb * 1024L * 1024L) {
-                return "ذاكرة الجهاز لا تكفي لهذا النموذج (يحتاج نحو " + String.format(java.util.Locale.US, "%.1f", spec.minTotalRamMb / 1024.0) + " غيغابايت). اختر نموذجاً أخف"
-            }
+        if (!LocalLlmGate.isSupportedAbi()) return "الجهاز غير مدعوم: يتطلب معالج ARM بـ64 بت"
+        if (LocalLlmGate.isWeakDevice(context)) return "الجهاز ضعيف الذاكرة"
+        if (LocalLlmGate.totalRamMb(context) < spec.minTotalRamMb) {
+            return "ذاكرة الجهاز لا تكفي لهذا النموذج (يحتاج نحو " + String.format(java.util.Locale.US, "%.1f", spec.minTotalRamMb / 1024.0) + " غيغابايت). اختر نموذجاً أخف"
         }
         if (ecoMode) return "غير متاح في وضع الأداء الاقتصادي"
         return null
@@ -167,7 +162,7 @@ object LocalLlmManager {
     fun setEnabled(value: Boolean) {
         store?.enabled = value
         if (!value) release()
-        refresh()
+        scope.launch { refresh() }
     }
 
     fun selectModel(id: String) {
@@ -177,12 +172,12 @@ object LocalLlmManager {
         release()
         st.modelId = id
         _status.value = _status.value.copy(errorCode = null, downloadedBytes = 0L, totalBytes = 0L)
-        refresh()
+        scope.launch { refresh() }
     }
 
     fun setToken(token: String) {
         store?.hfToken = token
-        refresh()
+        scope.launch { refresh() }
     }
 
     /** المفتاح الذي أدخله المستخدم فقط (لا يشمل المفتاح المدمج وقت البناء). */
@@ -403,6 +398,18 @@ object LocalLlmManager {
         }
     }
 
+    /**
+     * Called when eco mode is on or the device is too weak: stop everything heavy.
+     * The saved enabled flag is only cleared on weak devices so an eco toggle never loses the user's choice.
+     */
+    fun onFeatureUnavailable(context: Context, disable: Boolean = LocalLlmGate.isWeakDevice(context)) {
+        val st = store ?: return
+        if (_status.value.phase == Phase.DOWNLOADING) cancelDownload()
+        if (disable && st.enabled) st.enabled = false
+        release()
+        scope.launch { refresh() }
+    }
+
     fun clearError() {
         _status.value = _status.value.copy(errorCode = null)
     }
@@ -410,6 +417,7 @@ object LocalLlmManager {
     fun isUsable(context: Context, ecoMode: Boolean): Boolean {
         val st = store ?: return false
         if (!st.enabled) return false
+        if (!LocalLlmGate.isAvailable(context, ecoMode)) return false
         if (supportReason(context, ecoMode) != null) return false
         return isInstalled(LocalLlmModels.byId(st.modelId))
     }

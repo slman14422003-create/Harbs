@@ -21,7 +21,7 @@ enum class PerformanceMode(val label: String, val description: String) {
     ),
     ECO(
         label = "اقتصادي",
-        description = "بلا تمويه أو ظلال ثقيلة — لأقصى سلاسة على الأجهزة الضعيفة"
+        description = "بلا تمويه أو ظلال ثقيلة، ويُخفي سيمو المحلي القابل للتنزيل — لأقصى سلاسة على الأجهزة الضعيفة"
     );
 
     val isHighQuality: Boolean get() = this == HIGH_QUALITY

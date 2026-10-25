@@ -16,3 +16,9 @@
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -dontwarn com.google.ai.edge.litertlm.**
 -keep class com.salman.herbalencyclopedia.data.ai.local.** { *; }
+
+# Size/perf: strip verbose and debug logging from release builds.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

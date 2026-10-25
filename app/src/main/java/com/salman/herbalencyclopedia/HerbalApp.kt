@@ -1,6 +1,5 @@
 package com.salman.herbalencyclopedia
 
-import android.app.ActivityManager
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.Build
@@ -153,8 +152,7 @@ class HerbalApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val activityManager = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
-        val isLowRam = activityManager?.isLowRamDevice == true
+        val isLowRam = com.salman.herbalencyclopedia.data.ai.local.LocalLlmGate.isWeakDevice(this)
 
         return ImageLoader.Builder(this)
             .components { add(DataUriFetcher.Factory()) }

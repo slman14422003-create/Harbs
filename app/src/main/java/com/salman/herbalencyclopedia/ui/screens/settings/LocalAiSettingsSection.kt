@@ -88,6 +88,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -124,6 +125,8 @@ import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
 import com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed
 import com.salman.herbalencyclopedia.ui.util.tr
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.util.Locale
 
 private enum class HeroKind { BLOCKED, IDLE, PARTIAL, DOWNLOADING, READY }
@@ -143,10 +146,17 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
     val selectedSpec = LocalLlmModels.byId(status.modelId)
     val spec = selectedSpec
     val totalRam = remember { LocalLlmManager.totalRamBytes(context) }
-    val specs = remember(status.phase, status.installedBytes, status.transfer == null) { LocalLlmManager.availableSpecs() }
-    val installedIds = remember(specs, status.phase, status.installedBytes, status.transfer == null) {
-        specs.filter { LocalLlmManager.isInstalled(it) }.map { it.id }.toSet()
+    val specState by produceState(
+        initialValue = LocalLlmModels.all to emptySet<String>(),
+        status.phase, status.installedBytes, status.transfer == null
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val list = LocalLlmManager.availableSpecs()
+            list to list.filter { LocalLlmManager.isInstalled(it) }.map { it.id }.toSet()
+        }
     }
+    val specs = specState.first
+    val installedIds = specState.second
     val reason = remember(performanceMode, status.enabled, status.modelId, spec.id) {
         LocalLlmManager.supportReason(context, !performanceMode.isHighQuality, spec)
     }

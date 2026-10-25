@@ -7,6 +7,7 @@ sealed class Screen(val route: String) {
     data object AllHerbs : Screen("all_herbs")
     data object Favorites : Screen("favorites")
     data object Settings : Screen("settings")
+    data object LocalAiModels : Screen("settings/local_ai")
     data object Search : Screen("search")
     data object SemoAssistant : Screen("semo_assistant")
     data object Help : Screen("help")

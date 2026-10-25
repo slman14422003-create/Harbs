@@ -39,3 +39,29 @@
 ## diagnostics-visibility
 - LocalLlmEngine now tags generate errors with the mode used: [system], [folded] or [system+folded] with both messages.
 - Settings shows a collapsible technical details box with a copy button for any user, since the diagnostic is the only way to see native engine errors on a device.
+
+## local-ai-device-gate
+- File: data/ai/local/LocalLlmGate.kt. isWeakDevice() = isLowRamDevice or reported totalMem < 2600 MB (a 3 GB phone reports about 2.7-2.9 GB). isAvailable(context, ecoMode) = not eco, not weak, arm64.
+- Downloadable local Semo is hidden when isAvailable is false: Settings entry row not shown, LocalAiModelsScreen pops back, SemoPipeline never uses it (LocalLlmManager.isUsable checks the gate first).
+- Eco mode link: MainActivity LaunchedEffect(performanceMode) calls LocalLlmManager.onFeatureUnavailable() which cancels download and releases the engine; the saved enabled flag is cleared only on weak devices.
+- DeviceCapability.recommendedPerformanceMode uses the same gate, so weak devices start in ECO automatically.
+- Gemma 3 270M minTotalRamMb now follows LocalLlmGate.MIN_RAM_MB so 3 GB phones are not blocked.
+
+## local-ai-models-screen
+- Route Screen.LocalAiModels ("settings/local_ai"), file ui/screens/settings/LocalAiModelsScreen.kt wraps LocalAiSettingsSection in its own Scaffold + LazyColumn.
+- SettingsScreen only shows a single ActionRow (onLocalAiClick); herbsForEval param was removed from SettingsScreen and is passed to the new screen from HerbalNavGraph.
+
+## perf-threading
+- LocalAiSettingsSection: availableSpecs() and isInstalled() (file IO) moved into produceState on Dispatchers.IO.
+- LocalLlmManager: refresh() calls from init, setEnabled, selectModel, setToken now run in the manager scope (IO), not on the caller thread.
+- MainActivity: refresh-rate request and system-bar colors moved from per-recomposition SideEffect to LaunchedEffect keyed on the mode / dark flag.
+- HerbalApp image loader uses LocalLlmGate.isWeakDevice for smaller caches and RGB_565.
+- Rule: never read files or query ActivityManager inside a composable body without remember or produceState.
+
+## public-apk-size
+- app/build.gradle.kts: removed noCompress for db (lexicon 19 MB -> about 6.5 MB inside the APK; DictionaryLexicon uses assets.open so compressed assets work, never use openFd on it).
+- androidResources.localeFilters = ar, en (AppLanguage has only these two).
+- public flavor ndk abiFilters = arm64-v8a, armeabi-v7a (x86 removed; do not drop armeabi-v7a, weak 32-bit phones are the target audience).
+- packaging.jniLibs.useLegacyPackaging = true compresses native libs in the APK (smaller download, slightly larger installed size).
+- proguard-rules.pro strips Log.v and Log.d in release; gradle.properties enables parallel and build cache.
+- Not done on purpose: per-ABI APK splits (the in-app updater expects one universal APK); AAB from the workflow already splits per ABI/density/language on Play.

@@ -29,7 +29,7 @@ object LocalLlmModels {
         requiresToken = true,
         approxSizeMb = 304,
         stripThinking = false,
-        minTotalRamMb = 2800,
+        minTotalRamMb = LocalLlmGate.MIN_RAM_MB.toInt(),
         licenseUrl = "https://huggingface.co/litert-community/gemma-3-270m-it"
     )
 

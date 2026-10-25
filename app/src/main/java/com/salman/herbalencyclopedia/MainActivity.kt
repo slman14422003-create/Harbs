@@ -22,7 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -167,17 +167,28 @@ class MainActivity : ComponentActivity() {
             // يقرأ المعدل الفعلي الناتج) — فتخفيض معدل التحديث نفسه يصبح
             // جزءاً من نفس التراجع التلقائي، لا الحركات داخل Compose فقط.
             var refreshRateTier by remember { mutableIntStateOf(60) }
-            SideEffect {
+            LaunchedEffect(effectivePerformanceMode) {
                 applyPreferredRefreshRate(this@MainActivity, effectivePerformanceMode)
+                refreshRateTier = nearestRefreshRateTier(currentRefreshRateHz())
+                kotlinx.coroutines.delay(500)
                 refreshRateTier = nearestRefreshRateTier(currentRefreshRateHz())
             }
 
-            SideEffect {
+            LaunchedEffect(useDark) {
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = !useDark
                 controller.isAppearanceLightNavigationBars = !useDark
+            }
+
+            LaunchedEffect(performanceMode) {
+                val ecoSelected = !performanceMode.isHighQuality
+                if (!com.salman.herbalencyclopedia.data.ai.local.LocalLlmGate.isAvailable(applicationContext, ecoSelected)) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        com.salman.herbalencyclopedia.data.ai.local.LocalLlmManager.onFeatureUnavailable(applicationContext)
+                    }
+                }
             }
 
             // اتجاه التخطيط يتبع الآن لغة التطبيق المختارة من الإعدادات
