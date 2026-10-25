@@ -2,6 +2,7 @@ package com.salman.herbalencyclopedia.data.repository
 
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -55,7 +56,7 @@ class SemoTrainedRepository(
                 // SemoLearningRepository: البقاء بآخر بيانات محلية معروفة.
                 return@addSnapshotListener
             }
-            if (snapshot != null && snapshot.exists()) {
+            if (snapshot != null && snapshot.exists() && snapshot.contains("examples")) {
                 @Suppress("UNCHECKED_CAST")
                 val raw = snapshot.get("examples") as? List<Map<String, Any>> ?: emptyList()
                 val examples = raw.mapNotNull { entry ->
@@ -81,16 +82,37 @@ class SemoTrainedRepository(
      * بالخطأ. فشل الشبكة هنا صامت عمداً (runCatching): الحفظ المحلي
      * (DataStore) يتم أصلاً بغضّ النظر عن نجاح هذه المزامنة الإضافية.
      */
-    suspend fun publish(examples: List<TrainedExample>) {
+    suspend fun publish(examples: List<TrainedExample>): Boolean =
         runCatching {
+            // merge: يستبدل حقل examples كاملاً لكن يُبقي learned_wipe_at.
             doc.set(
                 mapOf(
                     "examples" to examples.map {
                         mapOf("pattern" to it.pattern, "response" to it.response)
                     },
                     "updated_at" to FieldValue.serverTimestamp()
-                )
+                ),
+                SetOptions.merge()
             ).await()
+            true
+        }.getOrDefault(false)
+
+    /**
+     * يعلّم الأجهزة كلها بمسح قائمة "التعلّم الذاتي" المحلية: كل جهاز يقارن هذا الطابع بآخر طابع
+     * طبّقه، فإن كان أحدث يمسح قائمته المحلية. (لازم لأن المزامنة تُبقي المحلي حين تكون النسخة
+     * المشتركة فارغة، فلا يصل الحذف الكامل للأجهزة الأخرى بغير هذا الطابع.)
+     */
+    suspend fun markLearnedWipe(): Boolean =
+        runCatching {
+            doc.set(mapOf("learned_wipe_at" to System.currentTimeMillis()), SetOptions.merge()).await()
+            true
+        }.getOrDefault(false)
+
+    fun observeLearnedWipeStamp(): Flow<Long> = callbackFlow {
+        val registration = doc.addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+            trySend(snapshot.getLong("learned_wipe_at") ?: 0L)
         }
+        awaitClose { registration.remove() }
     }
 }

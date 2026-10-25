@@ -95,7 +95,13 @@ fun SemoSelfLearningScreen(
     onAutoLearnedExamplesChange: (List<TrainedExample>) -> Unit,
     onAutoLearnEnabledChange: (Boolean) -> Unit,
     onDemoteLearnedExample: (String) -> Unit,
-    onPromoteToTrained: (TrainedExample) -> Unit
+    onPromoteToTrained: (TrainedExample) -> Unit,
+    onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit = {},
+    onDeleteLearnedForever: (String, String, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
+    onWipeLearned: ((Boolean) -> Unit) -> Unit = {},
+    onWipeTrained: ((Boolean) -> Unit) -> Unit = {},
+    onWipeWebKnowledge: ((Boolean) -> Unit) -> Unit = {},
+    onWipeAll: ((Boolean) -> Unit) -> Unit = {}
 ) {
     LaunchedEffect(Unit) { onBack() }
 }

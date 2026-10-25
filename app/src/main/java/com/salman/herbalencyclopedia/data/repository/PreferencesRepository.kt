@@ -96,6 +96,7 @@ class PreferencesRepository(private val context: Context) {
         val CATALOG_BLENDS_JSON = stringPreferencesKey("catalog_blends_json")
         val CATALOG_LAST_SYNC_AT = longPreferencesKey("catalog_last_sync_at")
         val CATALOG_VERSION = longPreferencesKey("catalog_version")
+        val LEARNED_WIPE_SEEN = longPreferencesKey("semo_learned_wipe_seen")
         // آخر رقم إصدار تحديث أظهر له التطبيق إشعار نظام بالفعل (راجع
         // AppViewModel.checkForUpdateSilently) — يمنع إعادة إظهار نفس إشعار
         // "تحديث متوفر" في كل مرة يُفتح فيها التطبيق طالما لم يصدر إصدار أحدث
@@ -190,6 +191,12 @@ class PreferencesRepository(private val context: Context) {
             val current = prefs[Keys.FAVORITES] ?: emptySet()
             prefs[Keys.FAVORITES] = if (herbId in current) current - herbId else current + herbId
         }
+    }
+
+    suspend fun getLearnedWipeSeen(): Long = context.dataStore.data.first()[Keys.LEARNED_WIPE_SEEN] ?: 0L
+
+    suspend fun setLearnedWipeSeen(stamp: Long) {
+        context.dataStore.edit { it[Keys.LEARNED_WIPE_SEEN] = stamp }
     }
 
     suspend fun getCatalogVersion(): Long? = context.dataStore.data.first()[Keys.CATALOG_VERSION]

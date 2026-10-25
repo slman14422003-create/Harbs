@@ -117,4 +117,23 @@ class SemoWebHerbRepository(
     suspend fun deleteUnanswered(id: String) {
         runCatching { unanswered.document(id).delete().await() }
     }
+
+    /** حذف كل الأعشاب/الأسماء المتعلَّمة من الإنترنت؛ يعيد العدد أو -1 عند الفشل. */
+    suspend fun deleteAllWebHerbs(): Int = deleteCollection(herbs)
+
+    /** حذف كل الأسئلة غير المجابة؛ يعيد العدد أو -1 عند الفشل. */
+    suspend fun deleteAllUnanswered(): Int = deleteCollection(unanswered)
+
+    private suspend fun deleteCollection(ref: com.google.firebase.firestore.CollectionReference): Int = runCatching {
+        var total = 0
+        while (true) {
+            val snap = ref.limit(400).get(com.google.firebase.firestore.Source.SERVER).await()
+            if (snap.isEmpty) break
+            val batch = db.batch()
+            snap.documents.forEach { batch.delete(it.reference) }
+            batch.commit().await()
+            total += snap.size()
+        }
+        total
+    }.getOrDefault(-1)
 }

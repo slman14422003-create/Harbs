@@ -528,6 +528,12 @@ fun HerbalNavGraph(
                             onAutoLearnedExamplesChange = { list -> scope.launch { preferencesRepository.setAiAutoLearnedExamples(list) } },
                             onAutoLearnEnabledChange = { v -> scope.launch { preferencesRepository.setAiAutoLearnEnabled(v) } },
                             onDemoteLearnedExample = { question -> appViewModel.demoteSemoLearning(question) },
+                            onLoadRemoteLearned = { cb -> appViewModel.loadRemoteLearned(cb) },
+                            onDeleteLearnedForever = { id, pattern, cb -> appViewModel.deleteLearnedForever(id, pattern, cb) },
+                            onWipeLearned = { cb -> appViewModel.wipeLearned(cb) },
+                            onWipeTrained = { cb -> appViewModel.wipeTrained(cb) },
+                            onWipeWebKnowledge = { cb -> appViewModel.wipeWebKnowledge(cb) },
+                            onWipeAll = { cb -> appViewModel.wipeAllSemoMemory(cb) },
                             onPromoteToTrained = { example ->
                                 val updatedTrained = aiTrainedExamples + example
                                 scope.launch { preferencesRepository.setAiTrainedExamples(updatedTrained) }

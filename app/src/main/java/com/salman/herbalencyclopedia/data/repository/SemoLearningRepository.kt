@@ -3,7 +3,9 @@ package com.salman.herbalencyclopedia.data.repository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import kotlinx.coroutines.channels.awaitClose
@@ -39,6 +41,16 @@ import kotlinx.coroutines.tasks.await
  * إنشائه (انظر firestore.rules)، فأقصى ما يمكن أن يفعله مستخدم مسيء هو
  * التصويت لا التلاعب بالمحتوى.
  */
+/** سجل خام من semo_learned كما هو في Firebase (بلا أي فلترة أو سقف)، لشاشة الحذف الجذري. */
+data class RemoteLearned(
+    val id: String,
+    val pattern: String,
+    val response: String,
+    val upvotes: Long,
+    val downvotes: Long,
+    val voters: Int
+)
+
 class SemoLearningRepository(
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
@@ -61,7 +73,7 @@ class SemoLearningRepository(
         val registration = collection
             .orderBy("upvotes", Query.Direction.DESCENDING)
             .limit(REMOTE_LIMIT)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
                     // نتجاهل الخطأ عمداً بدل إغلاق التدفّق: يبقى سيمو يعمل
                     // بآخر بيانات محلية معروفة له إلى أن تعود الشبكة.
@@ -156,4 +168,39 @@ class SemoLearningRepository(
             }.await()
         }
     }
+
+    // ── حذف جذري (للمطوّر فقط؛ قواعد Firestore ترفض الحذف لغيره) ──────────
+
+    /** كل ما في semo_learned فعلياً من السيرفر، بما فيه ما تخفيه فلاتر التصويت وسقف الـ300. */
+    suspend fun listAll(): List<RemoteLearned> = runCatching {
+        collection.limit(1000).get(Source.SERVER).await().documents.mapNotNull { doc ->
+            val pattern = doc.getString("pattern") ?: return@mapNotNull null
+            RemoteLearned(
+                id = doc.id,
+                pattern = pattern,
+                response = doc.getString("response").orEmpty(),
+                upvotes = doc.getLong("upvotes") ?: 0L,
+                downvotes = doc.getLong("downvotes") ?: 0L,
+                voters = (doc.get("voters") as? List<*>)?.size ?: 0
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    /** يحذف مستنداً واحداً نهائياً من Firebase (لا تصويت سلبي). */
+    suspend fun deleteForever(docId: String): Boolean =
+        runCatching { collection.document(docId).delete().await(); true }.getOrDefault(false)
+
+    /** يحذف كل مستندات semo_learned على دفعات؛ يعيد عدد المحذوف أو -1 عند الفشل. */
+    suspend fun deleteAll(): Int = runCatching {
+        var total = 0
+        while (true) {
+            val snap = collection.limit(400).get(Source.SERVER).await()
+            if (snap.isEmpty) break
+            val batch = db.batch()
+            snap.documents.forEach { batch.delete(it.reference) }
+            batch.commit().await()
+            total += snap.size()
+        }
+        total
+    }.getOrDefault(-1)
 }

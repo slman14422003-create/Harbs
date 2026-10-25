@@ -615,6 +615,19 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 }
         }
+
+        // مسح "التعلّم الذاتي" الصادر من المطوّر يصل لكل الجهاز عبر طابع زمني (راجع markLearnedWipe).
+        viewModelScope.launch {
+            container.semoTrainedRepository.observeLearnedWipeStamp()
+                .catch { }
+                .collect { stamp ->
+                    val seen = container.preferencesRepository.getLearnedWipeSeen()
+                    if (stamp > seen) {
+                        container.preferencesRepository.setAiAutoLearnedExamples(emptyList())
+                        container.preferencesRepository.setLearnedWipeSeen(stamp)
+                    }
+                }
+        }
     }
 
 private suspend fun syncCatalogFromServer(
@@ -973,6 +986,64 @@ private suspend fun syncCatalogFromServer(
      */
     fun publishTrainedExamples(examples: List<TrainedExample>) {
         viewModelScope.launch { container.semoTrainedRepository.publish(examples) }
+    }
+
+    // ═══ حذف جذري لذاكرة سيمو (للمطوّر؛ القواعد ترفض الحذف لغيره) ═══
+
+    fun loadRemoteLearned(onResult: (List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) {
+        viewModelScope.launch { onResult(container.semoLearningRepository.listAll()) }
+    }
+
+    /** يحذف حالة متعلَّمة واحدة نهائياً من Firebase ومن الجهاز. */
+    fun deleteLearnedForever(docId: String, pattern: String, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = container.semoLearningRepository.deleteForever(docId)
+            if (ok) {
+                val cur = container.preferencesRepository.aiAutoLearnedExamples.first()
+                container.preferencesRepository.setAiAutoLearnedExamples(cur.filterNot { it.pattern == pattern })
+            }
+            onDone(ok)
+        }
+    }
+
+    /** يمسح كل الحالات المتعلَّمة: من Firebase، ومن هذا الجهاز، ويعلّم باقي الأجهزة بمسح نسختها. */
+    fun wipeLearned(onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val deleted = container.semoLearningRepository.deleteAll()
+            val marked = deleted >= 0 && container.semoTrainedRepository.markLearnedWipe()
+            if (deleted >= 0) container.preferencesRepository.setAiAutoLearnedExamples(emptyList())
+            onDone(deleted >= 0 && marked)
+        }
+    }
+
+    /** يمسح كل الحالات المدرَّبة يدوياً من Firebase ومن هذا الجهاز. */
+    fun wipeTrained(onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = container.semoTrainedRepository.publish(emptyList())
+            if (ok) container.preferencesRepository.setAiTrainedExamples(emptyList())
+            onDone(ok)
+        }
+    }
+
+    /** يمسح كل ما تعلّمه سيمو من الإنترنت (أعشاب وأسماء بديلة وأسئلة بلا جواب). */
+    fun wipeWebKnowledge(onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val a = container.semoWebHerbRepository.deleteAllWebHerbs()
+            val b = container.semoWebHerbRepository.deleteAllUnanswered()
+            onDone(a >= 0 && b >= 0)
+        }
+    }
+
+    fun wipeAllSemoMemory(onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val l = container.semoLearningRepository.deleteAll() >= 0 && container.semoTrainedRepository.markLearnedWipe()
+            if (l) container.preferencesRepository.setAiAutoLearnedExamples(emptyList())
+            val t = container.semoTrainedRepository.publish(emptyList())
+            if (t) container.preferencesRepository.setAiTrainedExamples(emptyList())
+            val w = container.semoWebHerbRepository.deleteAllWebHerbs() >= 0 &&
+                container.semoWebHerbRepository.deleteAllUnanswered() >= 0
+            onDone(l && t && w)
+        }
     }
 
     /**

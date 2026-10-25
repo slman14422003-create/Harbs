@@ -737,7 +737,13 @@ fun SemoSelfLearningScreen(
     onAutoLearnedExamplesChange: (List<TrainedExample>) -> Unit,
     onAutoLearnEnabledChange: (Boolean) -> Unit,
     onDemoteLearnedExample: (String) -> Unit,
-    onPromoteToTrained: (TrainedExample) -> Unit
+    onPromoteToTrained: (TrainedExample) -> Unit,
+    onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit = {},
+    onDeleteLearnedForever: (String, String, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
+    onWipeLearned: ((Boolean) -> Unit) -> Unit = {},
+    onWipeTrained: ((Boolean) -> Unit) -> Unit = {},
+    onWipeWebKnowledge: ((Boolean) -> Unit) -> Unit = {},
+    onWipeAll: ((Boolean) -> Unit) -> Unit = {}
 ) {
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -755,6 +761,125 @@ fun SemoSelfLearningScreen(
                     onPromoteToTrained = onPromoteToTrained
                 )
             }
+            item {
+                SemoRadicalWipeCard(
+                    onLoadRemoteLearned = onLoadRemoteLearned,
+                    onDeleteLearnedForever = onDeleteLearnedForever,
+                    onWipeLearned = onWipeLearned,
+                    onWipeTrained = onWipeTrained,
+                    onWipeWebKnowledge = onWipeWebKnowledge,
+                    onWipeAll = onWipeAll
+                )
+            }
+        }
+    }
+}
+
+/**
+ * حذف جذري من Firebase. المشكلة التي يحلّها: «حذف/مسح الكل» القديم كان يخفض تصويت الحالة ويمسح النسخة
+ * المحلية فقط، فتعود الحالة من Firebase عند أول مزامنة. هنا:
+ *  - «تحميل ما في Firebase» يعرض كل الحالات الفعلية (حتى المخفية بالفلاتر)، مع بحث («بقدونس»).
+ *  - «حذف نهائي» يحذف المستند نفسه من Firebase.
+ *  - أزرار المسح الشامل (متعلَّم / مدرَّب / معرفة الإنترنت / الكل) بعد تأكيد.
+ */
+@Composable
+private fun SemoRadicalWipeCard(
+    onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit,
+    onDeleteLearnedForever: (String, String, (Boolean) -> Unit) -> Unit,
+    onWipeLearned: ((Boolean) -> Unit) -> Unit,
+    onWipeTrained: ((Boolean) -> Unit) -> Unit,
+    onWipeWebKnowledge: ((Boolean) -> Unit) -> Unit,
+    onWipeAll: ((Boolean) -> Unit) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var remote by remember { mutableStateOf<List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<Pair<String, ((Boolean) -> Unit) -> Unit>?>(null) }
+
+    fun norm(t: String) = com.salman.herbalencyclopedia.data.ai.normalize(t)
+    fun load() {
+        loading = true
+        onLoadRemoteLearned { list -> remote = list; loading = false; status = null }
+    }
+    val q = norm(query.trim()).removePrefix("ال")
+    val shown = remote.orEmpty().filter {
+        q.isEmpty() || norm(it.pattern).contains(q) || norm(it.response).contains(q)
+    }
+
+    confirm?.let { (label, action) ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(tr("تأكيد الحذف الجذري")) },
+            text = { Text(tr("سيتم حذف $label نهائياً من Firebase ومن هذا الجهاز، ولا يمكن التراجع.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    status = tr("جارٍ الحذف…")
+                    action { ok ->
+                        status = if (ok) tr("تم الحذف نهائياً.") else tr("فشل الحذف: تأكد من الإنترنت ومن تسجيل دخول المطوّر.")
+                        if (remote != null) load()
+                    }
+                }) { Text(tr("حذف نهائي"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(tr("إلغاء")) } }
+        )
+    }
+
+    Card(
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DeleteForever, null, tint = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.width(8.dp))
+                Text(tr("حذف جذري من Firebase"), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            }
+            Text(
+                tr("الحذف العادي أعلاه لا يمسح Firebase، فتعود الحالة مع أول مزامنة. من هنا يُحذف المستند نفسه."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text(tr("ابحث (مثال: بقدونس)")) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Button(onClick = { load() }, enabled = !loading) {
+                Text(if (loading) tr("جارٍ التحميل…") else tr("تحميل ما في Firebase"))
+            }
+            remote?.let { all ->
+                Text(tr("في Firebase ${all.size} حالة، المطابق للبحث ${shown.size}"), style = MaterialTheme.typography.labelMedium)
+                shown.take(60).forEach { r ->
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(tr("س: ${r.pattern}"), style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            Text(tr("ج: ${r.response}"), style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                            Text("👍${r.upvotes}  👎${r.downvotes}  👤${r.voters}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = {
+                                status = tr("جارٍ الحذف…")
+                                onDeleteLearnedForever(r.id, r.pattern) { ok ->
+                                    status = if (ok) tr("تم حذف الحالة نهائياً.") else tr("فشل الحذف: تأكد من الإنترنت ومن تسجيل دخول المطوّر.")
+                                    if (ok) remote = remote?.filterNot { it.id == r.id }
+                                }
+                            }) { Text(tr("حذف نهائي"), color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            TextButton(onClick = { confirm = tr("كل الحالات المتعلَّمة") to onWipeLearned }) { Text(tr("مسح كل الحالات المتعلَّمة")) }
+            TextButton(onClick = { confirm = tr("كل الحالات المدرَّبة يدوياً") to onWipeTrained }) { Text(tr("مسح كل الحالات المدرَّبة")) }
+            TextButton(onClick = { confirm = tr("كل ما تعلّمه سيمو من الإنترنت (أعشاب، أسماء بديلة، أسئلة بلا جواب)") to onWipeWebKnowledge }) { Text(tr("مسح معرفة الإنترنت")) }
+            Button(
+                onClick = { confirm = tr("كل ذاكرة سيمو (متعلَّم + مدرَّب + إنترنت)") to onWipeAll },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) { Text(tr("مسح كل ذاكرة سيمو")) }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
