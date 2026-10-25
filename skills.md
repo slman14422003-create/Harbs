@@ -65,3 +65,8 @@
 - packaging.jniLibs.useLegacyPackaging = true compresses native libs in the APK (smaller download, slightly larger installed size).
 - proguard-rules.pro strips Log.v and Log.d in release; gradle.properties enables parallel and build cache.
 - Not done on purpose: per-ABI APK splits (the in-app updater expects one universal APK); AAB from the workflow already splits per ABI/density/language on Play.
+
+## opt-in-glass-top-bar
+- Error: "This material API is experimental..." (OPT_IN_USAGE_ERROR) at the GlassTopBar call in LocalAiModelsScreen.kt.
+- Cause: GlassTopBar wraps an experimental Material3 API; every screen that calls it needs @OptIn(ExperimentalMaterial3Api::class).
+- Fix: annotate the screen composable (done). Check: any new screen using GlassTopBar must copy the annotation from HelpScreen.
