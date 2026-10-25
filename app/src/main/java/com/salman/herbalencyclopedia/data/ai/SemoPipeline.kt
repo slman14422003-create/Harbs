@@ -88,6 +88,23 @@ object SemoPipeline {
         return points.take((limit - extra.size).coerceAtLeast(1)) + extra
     }
 
+
+    private val refusalMarkers = listOf("لم أجد", "لست متأكد", "معلومات كافية", "لا تتوفر", "لا أملك معلومات")
+        .map { normalize(it) }
+
+    /** رفض صريح: لا يحمل الرد معلومة مفيدة، فيُستبدل بجواب الإنترنت. */
+    internal fun isRefusalReply(text: String): Boolean {
+        val n = normalize(text)
+        return refusalMarkers.any { n.contains(it) }
+    }
+
+    /** الجواب ناقص: رفض، أو «لا توجد تحذيرات/معلومات مسجّلة» (غياب تسجيل لا غياب خطر). */
+    internal fun isInsufficientReply(text: String): Boolean {
+        if (isRefusalReply(text)) return true
+        val n = normalize(text)
+        return (n.contains("لا توجد") || n.contains("لا يوجد")) && n.contains("مسجل")
+    }
+
     private suspend fun <T> safeWeb(block: suspend () -> T): T? =
         try {
             block()
@@ -132,6 +149,46 @@ object SemoPipeline {
                     hasExplicitHerb -> contextHerbs
                     useFollowUp -> focusHerbs
                     else -> emptyList()
+                }
+            }
+
+            // سؤال قائمة عن فئة (حمل/رضاعة/أطفال) بلا عشبة محدّدة: يُجاب من الموسوعة حصراً،
+            // ولا يُرسل أبداً لويكيبيديا أو لبحث الإنترنت (كان يرجع مقال «إجهاض»).
+            if (showThinkingBubble && !hasExplicitHerb && !useFollowUp && allHerbs.isNotEmpty() &&
+                !withContext(Dispatchers.Default) { HerbAssistant.hasTrainedMatch(effectiveQuestion) }
+            ) {
+                val group = withContext(Dispatchers.Default) { PopulationSafety.detect(effectiveQuestion) }
+                if (group != null) {
+                    var text = withContext(Dispatchers.Default) { PopulationSafety.answer(group, allHerbs) }
+                    var route = Route.LOCAL_TEXT
+                    // الموسوعة لا تغطي الفئة كفاية، أو سيمو المحلي لا يعمل: نمرّر السؤال لسيمو الأونلاين (Gemini + بحث).
+                    val covered = withContext(Dispatchers.Default) { PopulationSafety.coverage(group, allHerbs) }
+                    if (covered < PopulationSafety.MIN_LOCAL_COVERAGE && AiConfig.onlineEnabled &&
+                        AiConfig.onlineApiKey.isNotBlank() &&
+                        withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+                    ) {
+                        val online = safeWeb {
+                            OnlineAssistant.answerPopulationList(
+                                question, group.title, if (covered > 0) text else ""
+                            )
+                        }
+                        if (online != null && online.text.isNotBlank()) {
+                            text = (if (covered > 0) text + "\n\n" else "") +
+                                "🌐 تكملة من الإنترنت (مصادر طبية، غير مراجَعة من المطوّر):\n" + online.text
+                            route = Route.WEB_GEMINI
+                        }
+                    }
+                    val populationReply = withContext(Dispatchers.Default) {
+                        HerbAssistant.verifyReply(question, HerbAssistant.AssistantReply(text, false))
+                    }
+                    return Result(
+                        populationReply,
+                        SemoReplyPolicy.shape(populationReply.text),
+                        emptyList(),
+                        emptyList(),
+                        emptyList(),
+                        route
+                    )
                 }
             }
 
@@ -329,7 +386,8 @@ object SemoPipeline {
             // ٢) بلا إنترنت: جواب قصير من معرفة النموذج المحلي العامة، موسوم بوضوح أنه غير موثّق.
             if (showThinkingBubble && !safetyCritical && !compareMode && !localAnswered && !answeredFromWeb &&
                 !understoodLocally && weakLocal && shouldSearchWeb &&
-                withContext(Dispatchers.Default) { HerbAssistant.looksLikeHerbLookup(effectiveQuestion) }
+                withContext(Dispatchers.Default) { HerbAssistant.looksLikeHerbLookup(effectiveQuestion) } &&
+                WebGather.candidateName(effectiveQuestion) != null
             ) {
                 val netOk = withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
                 val localUsable = LocalLlmManager.isUsable(context, ecoMode)
@@ -383,6 +441,28 @@ object SemoPipeline {
                 }
             }
 
+            // ═══ تمرير عام لسيمو الأونلاين (Gemini + بحث) لأي سؤال لم تكفِ فيه الموسوعة ═══
+            // الحالات الحساسة (أزمات نفسية) والجواب المدرَّب تبقى محلية دائماً.
+            var escalatedOnline = false
+            if (showThinkingBubble && !safetyCritical && !answeredFromWeb && !localAnswered && !usedFallback &&
+                isInsufficientReply(reply.text) &&
+                AiConfig.onlineEnabled && AiConfig.onlineApiKey.isNotBlank() &&
+                withContext(Dispatchers.IO) { hasActiveInternetConnection(context) }
+            ) {
+                val ctxHerbs = if (hasExplicitHerb || useFollowUp) contextHerbs.take(3) else emptyList()
+                val online = safeWeb { OnlineAssistant.answerWithSearch(question, ctxHerbs, priorTurns) }
+                if (online != null && online.text.isNotBlank()) {
+                    val pureRefusal = isRefusalReply(reply.text)
+                    val tag = "🌐 لم تكفِ الموسوعة، فبحثت في الإنترنت (مصادر طبية، غير مراجَعة من المطوّر):\n"
+                    reply = HerbAssistant.AssistantReply(
+                        if (pureRefusal) tag + online.text else reply.text.trimEnd() + "\n\n" + tag + online.text,
+                        false
+                    )
+                    answeredFromWeb = true
+                    escalatedOnline = true
+                }
+            }
+
             reply = withContext(Dispatchers.Default) { HerbAssistant.verifyReply(question, reply) }
 
             if (weakLocal && !answeredFromWeb && !understoodLocally) h.onUnanswered(question)
@@ -393,7 +473,7 @@ object SemoPipeline {
                 SemoReplyPolicy.Shaped(reply.text, null)
             }
             val refusal = reply.text.contains("لم أجد") || reply.text.contains("لست متأكد")
-            val replySources = if (showThinkingBubble && !safetyCritical && !refusal && !finalGrounding.isEmpty) {
+            val replySources = if (showThinkingBubble && !safetyCritical && !refusal && !escalatedOnline && !finalGrounding.isEmpty) {
                 finalGrounding.sources()
             } else emptyList()
             val nameSuggestions = if (forcedSuggestions.isNotEmpty()) forcedSuggestions else if (weakLocal && !answeredFromWeb && !understoodLocally && !hasExplicitHerb) {

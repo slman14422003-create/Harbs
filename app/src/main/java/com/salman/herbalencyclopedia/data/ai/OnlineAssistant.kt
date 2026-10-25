@@ -173,6 +173,94 @@ object OnlineAssistant {
         if (text.isNullOrBlank()) null else HerbAssistant.AssistantReply(text, false)
     }
 
+    /**
+     * أسئلة القوائم عن فئة (حمل/رضاعة/أطفال) حين لا تكفي الموسوعة: Gemini يبحث في مصادر طبية
+     * موثوقة ويكمّل ما وجدته الموسوعة محلياً. الموسوعة مرجع أول، وما يخالفها يُنبَّه إليه ولا يُخفى.
+     */
+    suspend fun answerPopulationList(
+        question: String,
+        groupTitle: String,
+        localSummary: String
+    ): HerbAssistant.AssistantReply? = withContext(Dispatchers.IO) {
+        if (question.isBlank()) return@withContext null
+        val prompt = buildString {
+            append("أنت سيمو، مساعد أعشاب. المستخدم يسأل عن أعشاب تخص: $groupTitle.\n")
+            append("ابحث في الإنترنت عن مصادر طبية موثوقة فقط (جهات صحية رسمية، مراجع طبية، جامعات) ثم أجب.\n")
+            append("قواعد صارمة:\n")
+            append("1) رتّب الجواب في ثلاث فئات قصيرة: تجنّبها تماماً، بحذر وبكمية قليلة وبعد استشارة الطبيب، ")
+            append("الأدلة عليها محدودة لكنها شائعة الاستعمال بكميات الطعام. لا تُسمِّ عشبة «آمنة» دون مصدر موثوق.\n")
+            append("2) إن كانت الأدلة محدودة فقل ذلك صراحة، فالأعشاب لا تخضع لاختبارات أمان كافية في هذه الفئة.\n")
+            append("3) لا جرعات رقمية، ولا وصفات علاجية، ولا ادعاءات شفاء.\n")
+            append("4) نتائج الموسوعة أدناه مرجع أول؛ لا تناقضها، وإن وجدت اختلافاً فاذكره.\n")
+            append("5) اختصر: حتى 12 سطراً، عربية واضحة، بلا مقدمات ولا مجاملات ولا ذكر اسم النموذج.\n\n")
+            if (localSummary.isNotBlank()) {
+                append("ما وجدته الموسوعة محلياً:\n").append(localSummary.take(2500)).append("\n")
+            } else {
+                append("الموسوعة لا تحتوي معلومات عن هذه الفئة.\n")
+            }
+        }
+        val body = JSONObject().apply {
+            put("system_instruction", JSONObject().apply {
+                put("parts", JSONArray().apply { put(JSONObject().apply { put("text", prompt) }) })
+            })
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().apply { put(JSONObject().apply { put("text", question) }) })
+                })
+            })
+            put("tools", JSONArray().apply { put(JSONObject().apply { put("google_search", JSONObject()) }) })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+                put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+            })
+        }
+        val raw = try { postBody(body) } catch (e: Exception) { return@withContext null }
+        val text = extractReplyText(raw)?.trim()
+        if (text.isNullOrBlank()) null else HerbAssistant.AssistantReply(text, false)
+    }
+
+    /**
+     * التمرير العام: أي سؤال لم تكفِ فيه الموسوعة/النموذج المحلي. Gemini يبحث في مصادر موثوقة
+     * ويجيب، والموسوعة (إن وُجدت عشبة في السياق) مرجع أول لا يناقضه.
+     */
+    suspend fun answerWithSearch(
+        question: String,
+        herbs: List<Herb>,
+        history: List<ChatTurn> = emptyList()
+    ): HerbAssistant.AssistantReply? = withContext(Dispatchers.IO) {
+        if (question.isBlank()) return@withContext null
+        val prompt = buildString {
+            append("أنت سيمو، مساعد متخصص بالأعشاب والنباتات الطبية. الموسوعة المحلية لم تكفِ للإجابة عن سؤال المستخدم، ")
+            append("فابحث في الإنترنت عن مصادر موثوقة فقط (جهات صحية رسمية، مراجع طبية، جامعات) ثم أجب.\n")
+            append("قواعد صارمة:\n")
+            append("1) لا تخترع معلومة ولا مصدراً. إن لم تجد مصدراً موثوقاً فقل ذلك صراحة.\n")
+            append("2) لا جرعات رقمية إلا إن أكدها مصدر موثوق، ولا ادعاءات شفاء أو وعود علاجية.\n")
+            append("3) أي تحذير يخص الحمل أو الرضاعة أو الأطفال أو الأدوية أو الأمراض المزمنة يُذكر بوضوح.\n")
+            append("4) إن كان السؤال خارج الأعشاب والنباتات والصحة العامة المرتبطة بها فاعتذر بجملة واحدة.\n")
+            append("5) بيانات الموسوعة أدناه (إن وُجدت) مرجع أول؛ لا تناقضها، وإن اختلف مصدر موثوق معها فاذكر الاختلاف.\n")
+            append("6) اختصر: حتى 10 أسطر، عربية واضحة، بلا مقدمات ولا مجاملات، ولا تذكر اسم النموذج أو تفاصيل تقنية.\n")
+            if (herbs.isNotEmpty()) {
+                append("\nبيانات الموسوعة:\n")
+                herbs.take(3).forEach { h -> append(herbContextBlock(h)) }
+            }
+        }
+        val body = JSONObject().apply {
+            put("system_instruction", JSONObject().apply {
+                put("parts", JSONArray().apply { put(JSONObject().apply { put("text", prompt) }) })
+            })
+            put("contents", buildContents(question, historyFor(question, history)))
+            put("tools", JSONArray().apply { put(JSONObject().apply { put("google_search", JSONObject()) }) })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+                put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+            })
+        }
+        val raw = try { postBody(body) } catch (e: Exception) { return@withContext null }
+        val text = extractReplyText(raw)?.trim()
+        if (text.isNullOrBlank()) null else HerbAssistant.AssistantReply(text, false)
+    }
+
     private fun buildGroundedBody(question: String, points: List<GroundedPoint>, history: List<ChatTurn>): JSONObject {
         val prompt = buildString {
             append("أنت سيمو. مهمتك الوحيدة إعادة صياغة نقاط الموسوعة المرفقة بالعربية الواضحة والمختصرة ")
