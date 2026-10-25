@@ -85,7 +85,7 @@ object LocalLlmManager {
             info.totalMem
         } else 0L
         val bigEnough = total >= LocalLlmModels.GEMMA4_E2B.minTotalRamMb * 1024L * 1024L
-        return if (bigEnough) LocalLlmModels.GEMMA4_E2B else LocalLlmModels.QWEN3_06B
+        return if (bigEnough) LocalLlmModels.GEMMA4_E2B else LocalLlmModels.GEMMA3_1B
     }
 
     fun modelFile(spec: LocalModelSpec): File = File(File(ctx().filesDir, "local_llm"), spec.fileName)
