@@ -91,7 +91,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -141,6 +143,8 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
     var evalRunning by remember { mutableStateOf(false) }
     var advancedOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var detailsOpen by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
 
     fun beginDownload() {
         if (!showAdvanced) LocalLlmManager.selectModel(recommended.id)
@@ -313,11 +317,31 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
                                 }
                                 status.diagnostic?.let { d ->
                                     Text(
-                                        if (showAdvanced) tr("آخر محاولة لم تنجح") + ": " + d
-                                        else tr("تعذّر تشغيل الذكاء في آخر محاولة، وسيستخدم سيمو الردود العادية من الموسوعة."),
+                                        tr("تعذّر تشغيل الذكاء في آخر محاولة، وسيستخدم سيمو الردود العادية من الموسوعة."),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
+                                    TextButton(onClick = { detailsOpen = !detailsOpen }) {
+                                        Text(if (detailsOpen) tr("إخفاء التفاصيل التقنية") else tr("عرض التفاصيل التقنية"))
+                                    }
+                                    AnimatedVisibility(
+                                        visible = detailsOpen,
+                                        enter = fadeIn() + expandVertically(),
+                                        exit = fadeOut() + shrinkVertically()
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(Modifier.padding(10.dp)) {
+                                                Text(d, style = MaterialTheme.typography.labelSmall)
+                                                TextButton(onClick = { clipboard.setText(AnnotatedString(d)) }) {
+                                                    Text(tr("نسخ"))
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 BouncyButton(onClick = { showDeleteConfirm = true }, outlined = true, modifier = Modifier.fillMaxWidth()) {
                                     Icon(Icons.Filled.Delete, null, modifier = Modifier.size(18.dp))

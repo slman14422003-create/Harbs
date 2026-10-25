@@ -35,3 +35,7 @@
 - Cause: Contents.of(systemPrompt) is sent as a list of parts, but the Qwen chat template concatenates the system content as a plain string.
 - Fix: LocalLlmEngine folds the system prompt into the user message for qwen models, and auto-retries folded if any template error appears before output.
 - The settings screen shows raw diagnostics only to admin; regular users get a friendly message. The diagnostic is cleared after a successful generation.
+
+## diagnostics-visibility
+- LocalLlmEngine now tags generate errors with the mode used: [system], [folded] or [system+folded] with both messages.
+- Settings shows a collapsible technical details box with a copy button for any user, since the diagnostic is the only way to see native engine errors on a device.

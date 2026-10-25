@@ -84,9 +84,16 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
             val templateFailure = e.message?.contains("template", ignoreCase = true) == true
             if (!emitted && !foldSystem && templateFailure) {
                 foldSystem = true
-                runConversation(current, systemPrompt, userPrompt, true) { emit(it) }
+                try {
+                    runConversation(current, systemPrompt, userPrompt, true) { emit(it) }
+                } catch (second: CancellationException) {
+                    throw second
+                } catch (second: Throwable) {
+                    throw IllegalStateException("[system+folded] first=" + e.message + " | second=" + second.message, second)
+                }
             } else {
-                throw e
+                val mode = if (foldSystem) "folded" else "system"
+                throw IllegalStateException("[" + mode + "] " + e.message, e)
             }
         }
     }.flowOn(Dispatchers.IO)
