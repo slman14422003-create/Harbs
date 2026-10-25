@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +48,10 @@ object LocalLlmManager {
 
     private const val MIN_AVAILABLE_RAM_BYTES = 250L * 1024 * 1024
     private const val MIN_VALID_FILE_BYTES = 20L * 1024 * 1024
+    /** يبقى النموذج في الذاكرة بعد آخر استخدام ثم يُفرَّغ تلقائياً (إعادة التحميل أبطأ من الاحتفاظ به قليلاً). */
+    private const val IDLE_UNLOAD_MS = 60_000L
+    /** أقصى انتظار لانتهاء توليد جارٍ قبل إغلاق المحرك. */
+    private const val CLOSE_WAIT_MS = 20_000L
 
     const val ERR_OFFLINE = "offline"
     const val ERR_AUTH = "auth"
@@ -72,6 +78,10 @@ object LocalLlmManager {
     @Volatile private var store: LocalLlmStore? = null
     @Volatile private var engine: LocalLlmEngine? = null
     private var downloadJob: Job? = null
+
+    /** عدد عمليات التوليد الجارية على النموذج؛ لا يُغلق المحرك الأصلي ما دام أكبر من صفر. */
+    private val activeUses = AtomicInteger(0)
+    @Volatile private var idleJob: Job? = null
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -416,8 +426,12 @@ object LocalLlmManager {
 
     suspend fun loadIfNeeded(): LocalLlmEngine? = withContext(Dispatchers.IO) {
         loadMutex.withLock {
+            idleJob?.cancel()
             val current = engine
-            if (current != null && current.isLoaded) return@withLock current
+            if (current != null && current.isLoaded) {
+                activeUses.incrementAndGet()
+                return@withLock current
+            }
             val spec = selectedSpec()
             if (!isInstalled(spec)) return@withLock null
             if (!hasMemoryHeadroom(spec)) {
@@ -434,6 +448,7 @@ object LocalLlmManager {
                 created.load(modelFile(spec).absolutePath, spec.preferGpu && store?.gpuDisabled != true)
                 store?.loadInProgress = false
                 engine = created
+                activeUses.incrementAndGet()
                 created
             } catch (e: CancellationException) {
                 throw e
@@ -451,9 +466,32 @@ object LocalLlmManager {
         _status.value = _status.value.copy(diagnostic = reason)
     }
 
+    /** يجب استدعاؤها مرة لكل loadIfNeeded() ناجح، بعد انتهاء التوليد (حتى عند الفشل أو الإلغاء). */
+    fun endUse() {
+        if (activeUses.decrementAndGet() <= 0) {
+            activeUses.set(0)
+            idleJob?.cancel()
+            idleJob = scope.launch {
+                delay(IDLE_UNLOAD_MS)
+                if (activeUses.get() == 0) release()
+            }
+        }
+    }
+
+    /**
+     * تفريغ النموذج من الذاكرة بأمان: لا يحجب الواجهة أبداً، ولا يغلق المحرك الأصلي أثناء توليد جارٍ
+     * (كان الإغلاق وسط التوليد، ومن الخيط الرئيسي، سبب التعليق). نفصل المحرك فوراً ثم نغلقه
+     * بعد انتهاء الاستخدام، وأي تحميل جديد ينتظر انتهاء الإغلاق.
+     */
     fun release() {
-        val current = engine
+        val detached = engine ?: return
         engine = null
-        if (current != null) runCatching { current.release() }
+        scope.launch {
+            loadMutex.withLock {
+                val deadline = System.currentTimeMillis() + CLOSE_WAIT_MS
+                while (activeUses.get() > 0 && System.currentTimeMillis() < deadline) delay(200)
+                runCatching { detached.release() }
+            }
+        }
     }
 }

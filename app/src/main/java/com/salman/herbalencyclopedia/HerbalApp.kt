@@ -145,7 +145,9 @@ class HerbalApp : Application(), ImageLoaderFactory {
     // تضخم غير محدود بمرور الوقت.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        // RUNNING_LOW/CRITICAL تصدر بسبب تحميل النموذج نفسه وهو في المقدمة؛ تفريغه حينها كان يقطع التوليد.
+        // نفرّغه فقط عندما يذهب التطبيق للخلفية أو يشتد ضغط الذاكرة (والتفريغ لا ينفَّذ أثناء توليد جارٍ).
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             LocalLlmManager.release()
         }
     }

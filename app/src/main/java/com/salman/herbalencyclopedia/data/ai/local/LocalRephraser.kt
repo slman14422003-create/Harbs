@@ -77,6 +77,20 @@ object LocalRephraser {
         onPartial: ((String) -> Unit)?
     ): String? {
         val engine = LocalLlmManager.loadIfNeeded() ?: return null
+        try {
+            return runGeneration(engine, system, user, stripThinking, onPartial)
+        } finally {
+            LocalLlmManager.endUse()
+        }
+    }
+
+    private suspend fun runGeneration(
+        engine: LocalLlmEngine,
+        system: String,
+        user: String,
+        stripThinking: Boolean,
+        onPartial: ((String) -> Unit)?
+    ): String? {
         val buffer = StringBuilder()
         val lastActivity = AtomicLong(System.currentTimeMillis())
         val gotToken = AtomicBoolean(false)
