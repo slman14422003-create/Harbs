@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +35,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -52,7 +55,14 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
@@ -63,7 +73,8 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -95,9 +106,13 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.salman.herbalencyclopedia.data.ai.local.LocalModelSpec
 import com.salman.herbalencyclopedia.BuildConfig
 import com.salman.herbalencyclopedia.data.ai.local.LocalLlmEvalRunner
 import com.salman.herbalencyclopedia.data.ai.local.LocalLlmManager
@@ -124,9 +139,14 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
     val scope = rememberCoroutineScope()
     val status by LocalLlmManager.status.collectAsState()
     val showAdvanced = BuildConfig.HAS_ADMIN && isAdmin
-    val recommended = remember { LocalLlmManager.recommendedSpec(context) }
+    val recommended = remember(status.hasToken) { LocalLlmManager.recommendedSpec(context) }
     val selectedSpec = LocalLlmModels.byId(status.modelId)
-    val spec = if (showAdvanced || status.phase != LocalLlmManager.Phase.NOT_INSTALLED) selectedSpec else recommended
+    val spec = selectedSpec
+    val totalRam = remember { LocalLlmManager.totalRamBytes(context) }
+    val specs = remember(status.phase, status.installedBytes, status.transfer == null) { LocalLlmManager.availableSpecs() }
+    val installedIds = remember(specs, status.phase, status.installedBytes, status.transfer == null) {
+        specs.filter { LocalLlmManager.isInstalled(it) }.map { it.id }.toSet()
+    }
     val reason = remember(performanceMode, status.enabled, status.modelId, spec.id) {
         LocalLlmManager.supportReason(context, !performanceMode.isHighQuality, spec)
     }
@@ -139,7 +159,8 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
         }.getOrDefault(false)
     }
 
-    var tokenText by remember { mutableStateOf(LocalLlmManager.token()) }
+    var tokenText by remember { mutableStateOf(LocalLlmManager.userToken()) }
+    var tokenVisible by remember { mutableStateOf(false) }
     var evalRunning by remember { mutableStateOf(false) }
     var advancedOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -147,12 +168,40 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
     val clipboard = LocalClipboardManager.current
 
     fun beginDownload() {
-        if (!showAdvanced) LocalLlmManager.selectModel(recommended.id)
         LocalLlmManager.startDownload()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
         beginDownload()
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) LocalLlmManager.importModel(uri)
+    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        if (uri != null) LocalLlmManager.exportModel(uri)
+    }
+
+    fun openLink(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun shareModel() {
+        runCatching {
+            val file = LocalLlmManager.modelFile(spec)
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, spec.fileName)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     fun requestDownload() {
@@ -354,6 +403,45 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
                 }
             }
 
+            status.transfer?.let { TransferCard(it) }
+
+            if (status.phase != LocalLlmManager.Phase.DOWNLOADING && status.transfer == null) {
+                ModelPicker(
+                    specs = specs,
+                    selectedId = spec.id,
+                    recommendedId = recommended.id,
+                    installedIds = installedIds,
+                    totalRamBytes = totalRam,
+                    onSelect = { LocalLlmManager.selectModel(it) }
+                )
+            }
+
+            if (spec.requiresToken && status.phase == LocalLlmManager.Phase.NOT_INSTALLED && status.transfer == null) {
+                TokenCard(
+                    spec = spec,
+                    tokenText = tokenText,
+                    visible = tokenVisible,
+                    hasBaked = status.hasToken && !status.hasUserToken,
+                    onToggleVisible = { tokenVisible = !tokenVisible },
+                    onChange = { tokenText = it; LocalLlmManager.setToken(it) },
+                    onPaste = {
+                        val clip = clipboard.getText()?.text.orEmpty().trim()
+                        if (clip.isNotEmpty()) { tokenText = clip; LocalLlmManager.setToken(clip) }
+                    },
+                    onGetToken = { openLink("https://huggingface.co/settings/tokens") },
+                    onLicense = { openLink(spec.licenseUrl.ifBlank { "https://huggingface.co/" + spec.url.substringAfter("huggingface.co/").substringBefore("/resolve") }) }
+                )
+            }
+
+            if (status.phase != LocalLlmManager.Phase.DOWNLOADING && status.transfer == null) {
+                ShareRow(
+                    installed = status.phase == LocalLlmManager.Phase.INSTALLED,
+                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    onExport = { exportLauncher.launch(spec.fileName) },
+                    onShare = { shareModel() }
+                )
+            }
+
             AnimatedVisibility(
                 visible = metered && (kind == HeroKind.IDLE || kind == HeroKind.PARTIAL),
                 enter = fadeIn() + expandVertically(),
@@ -373,7 +461,14 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
             ) {
                 val message = when (status.errorCode) {
                     LocalLlmManager.ERR_OFFLINE -> "لا يوجد اتصال بالإنترنت، تحقق من الشبكة ثم أعد المحاولة"
-                    LocalLlmManager.ERR_AUTH -> "رُفض الوصول إلى ملف النموذج، حاول لاحقاً"
+                    LocalLlmManager.ERR_TOKEN_MISSING -> "هذا النموذج يتطلب مفتاح Hugging Face. أدخله في حقل المفتاح أعلاه ثم اضغط تنزيل"
+                    LocalLlmManager.ERR_TOKEN_REJECTED -> "المفتاح غير صحيح أو منتهي. أنشئ مفتاحاً جديداً من نوع Read وأدخله من جديد"
+                    LocalLlmManager.ERR_LICENSE -> "المفتاح سليم لكن لم يُقبل ترخيص النموذج بعد. اضغط «قبول الترخيص» ووافق في الصفحة ثم أعد المحاولة"
+                    LocalLlmManager.ERR_AUTH -> "رُفض الوصول إلى ملف النموذج، تحقق من المفتاح وأعد المحاولة"
+                    LocalLlmManager.ERR_NOT_FOUND -> "رابط هذا النموذج لم يعد متاحاً على الخادم. جرّب نموذجاً آخر أو استورده من ملف"
+                    LocalLlmManager.ERR_IMPORT_INVALID -> "الملف المختار ليس نموذجاً صالحاً. اختر ملفاً بامتداد .litertlm"
+                    LocalLlmManager.ERR_IMPORT_FAILED -> "تعذّر استيراد الملف، تأكد من وجوده وأعد المحاولة"
+                    LocalLlmManager.ERR_EXPORT_FAILED -> "تعذّر تصدير النموذج، جرّب مكان حفظ آخر"
                     LocalLlmManager.ERR_SPACE -> "المساحة غير كافية على الجهاز، احذف بعض الملفات ثم أعد المحاولة"
                     LocalLlmManager.ERR_NETWORK -> "انقطع التنزيل، اضغط متابعة وسيكمل من حيث توقف"
                     LocalLlmManager.ERR_SIZE -> "الملف المحمّل غير مكتمل، أعد المحاولة"
@@ -391,12 +486,6 @@ fun LocalAiSettingsSection(performanceMode: PerformanceMode, isAdmin: Boolean, h
                 AdvancedBlock(
                     open = advancedOpen,
                     onToggle = { advancedOpen = !advancedOpen },
-                    selectedId = status.modelId,
-                    requiresToken = spec.requiresToken,
-                    sizeMb = spec.approxSizeMb,
-                    tokenText = tokenText,
-                    onTokenChange = { tokenText = it; LocalLlmManager.setToken(it) },
-                    onSelect = { LocalLlmManager.selectModel(it) },
                     canEval = status.phase == LocalLlmManager.Phase.INSTALLED && herbs.isNotEmpty() && !evalRunning,
                     evalRunning = evalRunning,
                     onEval = {
@@ -810,12 +899,6 @@ private fun FaqItem(question: String, answer: String) {
 private fun AdvancedBlock(
     open: Boolean,
     onToggle: () -> Unit,
-    selectedId: String,
-    requiresToken: Boolean,
-    sizeMb: Int,
-    tokenText: String,
-    onTokenChange: (String) -> Unit,
-    onSelect: (String) -> Unit,
     canEval: Boolean,
     evalRunning: Boolean,
     onEval: () -> Unit
@@ -836,37 +919,201 @@ private fun AdvancedBlock(
             }
             AnimatedVisibility(visible = open, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-                    LocalLlmModels.all.chunked(2).forEach { rowModels ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowModels.forEach { m ->
-                                FilterChip(
-                                    selected = m.id == selectedId,
-                                    onClick = { onSelect(m.id) },
-                                    label = { Text(m.label) }
-                                )
-                            }
-                        }
-                    }
-                    Text(tr("الحجم التقريبي للتنزيل") + ": " + sizeMb + " MB", style = MaterialTheme.typography.bodySmall)
-                    if (requiresToken) {
-                        Text(
-                            tr("هذا النموذج يتطلب قبول ترخيص Gemma على Hugging Face ثم إدخال رمز وصول (Token) للقراءة."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = tokenText,
-                            onValueChange = onTokenChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("Hugging Face Token") }
-                        )
-                    }
                     OutlinedButton(enabled = canEval, onClick = onEval) {
                         Text(if (evalRunning) tr("جارٍ الاختبار...") else tr("اختبار مقارنة النماذج (30 سؤالاً)"))
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelPicker(
+    specs: List<LocalModelSpec>,
+    selectedId: String,
+    recommendedId: String,
+    installedIds: Set<String>,
+    totalRamBytes: Long,
+    onSelect: (String) -> Unit
+) {
+    val ramGb = String.format(Locale.US, "%.1f", totalRamBytes / (1024.0 * 1024.0 * 1024.0))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("اختر النموذج"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(
+            tr("مرتّبة من الأخف إلى الأقوى حسب استهلاك الذاكرة (الرام). ذاكرة هاتفك") + ": " + ramGb + " GB",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        specs.forEach { m ->
+            val selected = m.id == selectedId
+            val fits = totalRamBytes <= 0L || totalRamBytes >= m.minTotalRamMb * 1024L * 1024L
+            val border = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(if (selected) 1.5.dp else 1.dp, border.copy(alpha = if (selected) 1f else 0.5f), RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelect(m.id) }
+            ) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selected, onClick = { onSelect(m.id) })
+                    Column(Modifier.weight(1f).padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(m.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            tr("الحجم") + " " + formatSize(m.approxSizeMb * 1024L * 1024L) + "  ·  " +
+                                tr("يحتاج رام") + " " + String.format(Locale.US, "%.1f", m.minTotalRamMb / 1024.0) + "+ GB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (m.id == recommendedId) Tag(tr("مقترح لهاتفك"), Color(0xFF2E7D32))
+                            if (m.id in installedIds) Tag(tr("مثبّت"), Color(0xFF1565C0))
+                            if (m.requiresToken) Tag(tr("يحتاج مفتاح"), Color(0xFFEF6C00))
+                            if (m.isCustom) Tag(tr("مستورد"), Color(0xFF6A1B9A))
+                            if (!fits) Tag(tr("ذاكرتك لا تكفي"), MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tag(text: String, color: Color) {
+    Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.14f)) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun TokenCard(
+    spec: LocalModelSpec,
+    tokenText: String,
+    visible: Boolean,
+    hasBaked: Boolean,
+    onToggleVisible: () -> Unit,
+    onChange: (String) -> Unit,
+    onPaste: () -> Unit,
+    onGetToken: () -> Unit,
+    onLicense: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFFEF6C00).copy(alpha = 0.10f),
+        modifier = Modifier.fillMaxWidth().animateContentSize()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Key, null, tint = Color(0xFFEF6C00), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(tr("هذا النموذج يحتاج مفتاح تنزيل"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            }
+            Text(
+                tr("نموذج") + " " + spec.label + " " + tr("مقيّد بترخيص Gemma على Hugging Face. أنشئ مفتاحاً مجانياً (نوع Read)، ووافق على ترخيص النموذج مرة واحدة، ثم الصق المفتاح هنا."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (hasBaked && tokenText.isBlank()) {
+                Text(
+                    tr("يوجد مفتاح افتراضي مدمج في التطبيق وسيُستخدم، ويمكنك إدخال مفتاحك الخاص بدلاً منه."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            OutlinedTextField(
+                value = tokenText,
+                onValueChange = onChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Hugging Face Token (hf_...)") },
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    TextButton(onClick = onToggleVisible) {
+                        Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, null, modifier = Modifier.size(20.dp))
+                    }
+                }
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPaste, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                    Icon(Icons.Filled.ContentPaste, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("لصق"), maxLines = 1)
+                }
+                OutlinedButton(onClick = onGetToken, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                    Text(tr("الحصول على مفتاح"), maxLines = 1)
+                }
+            }
+            OutlinedButton(onClick = onLicense, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Text(tr("قبول ترخيص النموذج"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareRow(installed: Boolean, onImport: () -> Unit, onExport: () -> Unit, onShare: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("استيراد وتصدير النماذج"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(
+            tr("شارك النموذج المنزّل مع هاتف آخر بدون إنترنت، أو استورد ملف نموذج (.litertlm) وصلك من شخص آخر."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onImport, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                Icon(Icons.Filled.FileDownload, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(tr("استيراد"), maxLines = 1)
+            }
+            if (installed) {
+                OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                    Icon(Icons.Filled.FileUpload, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("تصدير"), maxLines = 1)
+                }
+                OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                    Icon(Icons.Filled.Share, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("مشاركة"), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransferCard(t: LocalLlmManager.Transfer) {
+    val frac = if (t.totalBytes > 0L) (t.doneBytes.toFloat() / t.totalBytes).coerceIn(0f, 1f) else 0f
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                if (t.isImport) tr("جارٍ استيراد النموذج…") else tr("جارٍ تصدير النموذج…"),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall
+            )
+            if (t.totalBytes > 0L) LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Text(
+                formatSize(t.doneBytes) + (if (t.totalBytes > 0L) " / " + formatSize(t.totalBytes) else ""),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                tr("أبقِ التطبيق مفتوحاً حتى ينتهي النسخ."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

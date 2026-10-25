@@ -12,7 +12,7 @@ import java.net.URL
 
 class LocalLlmDownloader {
 
-    class DownloadException(val kind: Kind, message: String) : IOException(message) {
+    class DownloadException(val kind: Kind, message: String, val httpCode: Int = 0) : IOException(message) {
         enum class Kind { AUTH, NO_SPACE, NETWORK, SIZE_MISMATCH, HTTP }
     }
 
@@ -52,7 +52,8 @@ class LocalLlmDownloader {
             val remote = openFollowing(url, token, 0)
             try {
                 val code = remote.connection.responseCode
-                if (code == 401 || code == 403) throw DownloadException(DownloadException.Kind.AUTH, "auth")
+                if (code == 401 || code == 403) throw DownloadException(DownloadException.Kind.AUTH, "auth", code)
+                if (code >= 400) throw DownloadException(DownloadException.Kind.HTTP, "http $code", code)
                 remote.connection.contentLengthLong
             } finally {
                 remote.connection.disconnect()
@@ -105,12 +106,12 @@ class LocalLlmDownloader {
         val conn = remote.connection
         try {
             val code = conn.responseCode
-            if (code == 401 || code == 403) throw DownloadException(DownloadException.Kind.AUTH, "auth")
+            if (code == 401 || code == 403) throw DownloadException(DownloadException.Kind.AUTH, "auth", code)
             if (code == 416) {
                 part.delete()
                 throw DownloadException(DownloadException.Kind.HTTP, "range")
             }
-            if (code !in 200..299) throw DownloadException(DownloadException.Kind.HTTP, "http $code")
+            if (code !in 200..299) throw DownloadException(DownloadException.Kind.HTTP, "http $code", code)
             val resumed = code == 206
             if (!resumed && offset > 0) {
                 part.delete()

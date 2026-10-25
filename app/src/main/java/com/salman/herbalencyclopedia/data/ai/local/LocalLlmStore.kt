@@ -14,7 +14,7 @@ class LocalLlmStore(context: Context) {
 
     private val appContext = context.applicationContext
 
-    /** الافتراضي حسب ذاكرة الجهاز: أقوى نموذج يتّسع، وإلا الأخف (Qwen3 0.6B بلا توكن). */
+    /** الافتراضي حسب ذاكرة الجهاز: أقوى نموذج يتّسع (ويُثبَّت أول مرة حتى لا يتغيّر لاحقاً). */
     private fun defaultModelId(): String {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val total = if (am != null) {
@@ -22,14 +22,12 @@ class LocalLlmStore(context: Context) {
             am.getMemoryInfo(info)
             info.totalMem
         } else 0L
-        val fit = LocalLlmModels.all.filter { total >= it.minTotalRamMb * 1024L * 1024L }
-        if (fit.isEmpty()) return LocalLlmModels.QWEN3_06B.id
-        return if (fit.any { it.id == LocalLlmModels.GEMMA4_E2B.id }) LocalLlmModels.GEMMA4_E2B.id
-        else LocalLlmModels.QWEN3_06B.id
+        val hasToken = hfToken.isNotBlank() || LocalLlmSecrets.HF_TOKEN.isNotBlank()
+        return LocalLlmModels.recommendedFor(total, hasToken).id
     }
 
     var modelId: String
-        get() = prefs.getString(KEY_MODEL, null) ?: defaultModelId()
+        get() = prefs.getString(KEY_MODEL, null) ?: defaultModelId().also { prefs.edit().putString(KEY_MODEL, it).apply() }
         set(value) { prefs.edit().putString(KEY_MODEL, value).apply() }
 
     var hfToken: String

@@ -2,6 +2,8 @@ package com.salman.herbalencyclopedia.data.ai.local
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import com.salman.herbalencyclopedia.data.ai.hasActiveInternetConnection
 import kotlinx.coroutines.CancellationException
@@ -17,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 object LocalLlmManager {
 
@@ -33,10 +36,14 @@ object LocalLlmManager {
         val hasToken: Boolean = false,
         val diagnostic: String? = null,
         val partialBytes: Long = 0L,
-        val speedBytesPerSec: Long = 0L
+        val speedBytesPerSec: Long = 0L,
+        val hasUserToken: Boolean = false,
+        val transfer: Transfer? = null
     )
 
-    const val MIN_TOTAL_RAM_BYTES = 3_500L * 1024 * 1024
+    /** نسخ ملف نموذج من/إلى ملفات الجهاز (استيراد أو تصدير). */
+    data class Transfer(val isImport: Boolean, val doneBytes: Long, val totalBytes: Long)
+
     private const val MIN_AVAILABLE_RAM_BYTES = 250L * 1024 * 1024
     private const val MIN_VALID_FILE_BYTES = 20L * 1024 * 1024
 
@@ -47,6 +54,13 @@ object LocalLlmManager {
     const val ERR_SIZE = "size"
     const val ERR_OTHER = "other"
     const val ERR_CRASHED = "crashed"
+    const val ERR_TOKEN_MISSING = "token_missing"
+    const val ERR_TOKEN_REJECTED = "token_rejected"
+    const val ERR_LICENSE = "license"
+    const val ERR_NOT_FOUND = "not_found"
+    const val ERR_IMPORT_INVALID = "import_invalid"
+    const val ERR_IMPORT_FAILED = "import_failed"
+    const val ERR_EXPORT_FAILED = "export_failed"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loadMutex = Mutex()
@@ -77,15 +91,25 @@ object LocalLlmManager {
 
     fun selectedSpec(): LocalModelSpec = LocalLlmModels.byId(store?.modelId)
 
-    fun recommendedSpec(context: Context): LocalModelSpec {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val total = if (am != null) {
-            val info = ActivityManager.MemoryInfo()
-            am.getMemoryInfo(info)
-            info.totalMem
-        } else 0L
-        val bigEnough = total >= LocalLlmModels.GEMMA4_E2B.minTotalRamMb * 1024L * 1024L
-        return if (bigEnough) LocalLlmModels.GEMMA4_E2B else LocalLlmModels.GEMMA3_1B
+    fun totalRamBytes(context: Context): Long {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0L
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.totalMem
+    }
+
+    fun recommendedSpec(context: Context): LocalModelSpec =
+        LocalLlmModels.recommendedFor(totalRamBytes(context), token().isNotBlank())
+
+    /** كل النماذج مرتبة من الأضعف للأقوى، ثم النماذج المستوردة من ملفات المستخدم. */
+    fun availableSpecs(): List<LocalModelSpec> {
+        val dir = File(appContext?.filesDir ?: return LocalLlmModels.all, "local_llm")
+        val known = LocalLlmModels.all.map { it.fileName }.toSet()
+        val custom = (dir.listFiles() ?: emptyArray())
+            .filter { it.isFile && it.name.endsWith(".litertlm") && it.name !in known && it.length() >= MIN_VALID_FILE_BYTES }
+            .sortedBy { it.length() }
+            .map { LocalLlmModels.custom(it.name, it.length()) }
+        return LocalLlmModels.all + custom
     }
 
     fun modelFile(spec: LocalModelSpec): File = File(File(ctx().filesDir, "local_llm"), spec.fileName)
@@ -106,9 +130,8 @@ object LocalLlmManager {
             if (am.isLowRamDevice) return "الجهاز ضعيف الذاكرة"
             val info = ActivityManager.MemoryInfo()
             am.getMemoryInfo(info)
-            if (info.totalMem < MIN_TOTAL_RAM_BYTES) return "الذاكرة أقل من 4 غيغابايت"
             if (info.totalMem < spec.minTotalRamMb * 1024L * 1024L) {
-                return "ذاكرة الجهاز لا تكفي لهذا النموذج (يحتاج نحو " + (spec.minTotalRamMb / 1000 + 1) + " غيغابايت). اختر نموذجاً أصغر"
+                return "ذاكرة الجهاز لا تكفي لهذا النموذج (يحتاج نحو " + String.format(java.util.Locale.US, "%.1f", spec.minTotalRamMb / 1024.0) + " غيغابايت). اختر نموذجاً أخف"
             }
         }
         if (ecoMode) return "غير متاح في وضع الأداء الاقتصادي"
@@ -126,6 +149,7 @@ object LocalLlmManager {
             modelId = spec.id,
             installedBytes = installedBytes(spec),
             hasToken = token().isNotBlank(),
+            hasUserToken = userToken().isNotBlank(),
             partialBytes = if (isInstalled(spec)) 0L else partFile(spec).let { if (it.exists()) it.length() else 0L }
         )
     }
@@ -151,12 +175,20 @@ object LocalLlmManager {
         refresh()
     }
 
+    /** المفتاح الذي أدخله المستخدم فقط (لا يشمل المفتاح المدمج وقت البناء). */
+    fun userToken(): String = store?.hfToken ?: ""
+
     fun token(): String = (store?.hfToken ?: "").ifBlank { LocalLlmSecrets.HF_TOKEN }
 
     fun startDownload() {
         val st = store ?: return
         if (_status.value.phase == Phase.DOWNLOADING) return
         val spec = LocalLlmModels.byId(st.modelId)
+        if (spec.isCustom || spec.url.isBlank()) return
+        if (spec.requiresToken && token().isBlank()) {
+            _status.value = _status.value.copy(errorCode = ERR_TOKEN_MISSING)
+            return
+        }
         if (!hasActiveInternetConnection(ctx())) {
             _status.value = _status.value.copy(errorCode = ERR_OFFLINE)
             return
@@ -194,11 +226,15 @@ object LocalLlmManager {
                 throw e
             } catch (e: LocalLlmDownloader.DownloadException) {
                 val code = when (e.kind) {
-                    LocalLlmDownloader.DownloadException.Kind.AUTH -> ERR_AUTH
+                    LocalLlmDownloader.DownloadException.Kind.AUTH -> when {
+                        token().isBlank() -> ERR_TOKEN_MISSING
+                        e.httpCode == 403 -> ERR_LICENSE
+                        else -> ERR_TOKEN_REJECTED
+                    }
                     LocalLlmDownloader.DownloadException.Kind.NO_SPACE -> ERR_SPACE
                     LocalLlmDownloader.DownloadException.Kind.NETWORK -> ERR_NETWORK
                     LocalLlmDownloader.DownloadException.Kind.SIZE_MISMATCH -> ERR_SIZE
-                    LocalLlmDownloader.DownloadException.Kind.HTTP -> ERR_NETWORK
+                    LocalLlmDownloader.DownloadException.Kind.HTTP -> if (e.httpCode == 404) ERR_NOT_FOUND else ERR_NETWORK
                 }
                 _status.value = _status.value.copy(phase = Phase.NOT_INSTALLED, errorCode = code, speedBytesPerSec = 0L)
                 refresh()
@@ -223,11 +259,142 @@ object LocalLlmManager {
             runCatching { modelFile(spec).delete() }
             runCatching { partFile(spec).delete() }
             st.enabled = false
+            if (spec.isCustom) st.modelId = recommendedSpec(ctx()).id
             _status.value = _status.value.copy(
                 phase = Phase.NOT_INSTALLED, errorCode = null, downloadedBytes = 0L, totalBytes = 0L, speedBytesPerSec = 0L
             )
             refresh()
         }
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        ctx().contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun sourceSize(uri: Uri): Long = runCatching {
+        ctx().contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+        }
+    }.getOrNull() ?: -1L
+
+    private fun setTransfer(t: Transfer?, error: String? = _status.value.errorCode) {
+        _status.value = _status.value.copy(transfer = t, errorCode = error)
+    }
+
+    /** يستورد ملف نموذج (.litertlm) من ملفات الجهاز، ويحدّده ويفعّله عند النجاح. */
+    fun importModel(uri: Uri) {
+        if (_status.value.transfer != null || _status.value.phase == Phase.DOWNLOADING) return
+        val st = store ?: return
+        scope.launch {
+            val rawName = displayName(uri)?.substringAfterLast('/')?.trim().orEmpty()
+            val safeName = rawName.replace(Regex("[^A-Za-z0-9._\\-]"), "_")
+            if (safeName.isBlank() || !safeName.lowercase().endsWith(".litertlm")) {
+                setTransfer(null, ERR_IMPORT_INVALID)
+                return@launch
+            }
+            val known = LocalLlmModels.all.firstOrNull { it.fileName.equals(safeName, ignoreCase = true) }
+            val spec = known ?: LocalLlmModels.custom(safeName)
+            val dir = File(ctx().filesDir, "local_llm").apply { mkdirs() }
+            val target = File(dir, spec.fileName)
+            val part = File(dir, spec.fileName + ".part")
+            val total = sourceSize(uri)
+            if (total in 0 until MIN_VALID_FILE_BYTES) {
+                setTransfer(null, ERR_IMPORT_INVALID)
+                return@launch
+            }
+            if (total > 0 && downloader.freeBytes(dir) < total + 150L * 1024 * 1024) {
+                setTransfer(null, ERR_SPACE)
+                return@launch
+            }
+            cancelDownload()
+            release()
+            setTransfer(Transfer(true, 0L, total), null)
+            try {
+                ctx().contentResolver.openInputStream(uri)?.use { input ->
+                    java.io.FileOutputStream(part).use { out ->
+                        val buffer = ByteArray(256 * 1024)
+                        var done = 0L
+                        var last = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            done += read
+                            val now = System.currentTimeMillis()
+                            if (now - last >= 300L) {
+                                last = now
+                                setTransfer(Transfer(true, done, total))
+                            }
+                        }
+                        out.flush()
+                    }
+                } ?: throw IOException("open")
+                if (part.length() < MIN_VALID_FILE_BYTES) {
+                    part.delete()
+                    setTransfer(null, ERR_IMPORT_INVALID)
+                    return@launch
+                }
+                if (target.exists()) target.delete()
+                if (!part.renameTo(target)) throw IOException("rename")
+                st.modelId = spec.id
+                st.enabled = true
+                setTransfer(null, null)
+                refresh()
+            } catch (e: CancellationException) {
+                runCatching { part.delete() }
+                setTransfer(null)
+                throw e
+            } catch (e: Throwable) {
+                runCatching { part.delete() }
+                setTransfer(null, if (e.message?.contains("ENOSPC", true) == true) ERR_SPACE else ERR_IMPORT_FAILED)
+            }
+        }
+    }
+
+    /** ينسخ النموذج المثبّت إلى مكان يختاره المستخدم (ملفات الجهاز أو السحابة). */
+    fun exportModel(uri: Uri) {
+        if (_status.value.transfer != null) return
+        val spec = selectedSpec()
+        if (!isInstalled(spec)) return
+        val source = modelFile(spec)
+        scope.launch {
+            val total = source.length()
+            setTransfer(Transfer(false, 0L, total), null)
+            try {
+                ctx().contentResolver.openOutputStream(uri, "w")?.use { out ->
+                    source.inputStream().use { input ->
+                        val buffer = ByteArray(256 * 1024)
+                        var done = 0L
+                        var last = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            done += read
+                            val now = System.currentTimeMillis()
+                            if (now - last >= 300L) {
+                                last = now
+                                setTransfer(Transfer(false, done, total))
+                            }
+                        }
+                        out.flush()
+                    }
+                } ?: throw IOException("open")
+                setTransfer(null, null)
+            } catch (e: CancellationException) {
+                setTransfer(null)
+                throw e
+            } catch (e: Throwable) {
+                runCatching { ctx().contentResolver.delete(uri, null, null) }
+                setTransfer(null, ERR_EXPORT_FAILED)
+            }
+        }
+    }
+
+    fun clearError() {
+        _status.value = _status.value.copy(errorCode = null)
     }
 
     fun isUsable(context: Context, ecoMode: Boolean): Boolean {

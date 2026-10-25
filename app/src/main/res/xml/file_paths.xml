@@ -4,4 +4,6 @@
     <cache-path name="updates" path="updates/" />
     <!-- Matches AdminToolsScreen's shareFile(): context.cacheDir/exports/*.json|*.csv -->
     <cache-path name="exports" path="exports/" />
+    <!-- Matches LocalLlmManager: files/local_llm/*.litertlm (model sharing) -->
+    <files-path name="local_llm" path="local_llm/" />
 </paths>
