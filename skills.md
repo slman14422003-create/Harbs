@@ -76,3 +76,10 @@
 - LocalLlmThread (data/ai/local/LocalLlmThread.kt): 2 daemon threads at nice 9 (below default, above background cgroup at 10). Engine load (LocalLlmManager.loadIfNeeded), the engine flow (flowOn) and the whole LocalRephraser.generate body run on it, so native workers created at load inherit the low priority.
 - LocalRephraser.generate: partial text goes from the LLM thread to the caller through a CONFLATED channel (UI always gets only the latest text, no queue); partials are also built at most every 120 ms; generation is serialized by a Mutex.
 - Final text returned to the pipeline is the full, untouched model output.
+
+## semo-chat-polish
+- SemoBackdrop (ui/screens/semo/SemoVisuals.kt): brushes are cached with drawWithCache and motion is a translate; the phase ticks from a LaunchedEffect delay loop (25 fps idle, 15 fps while thinking, stopped when the window loses focus) and is read only in the draw block, so no recomposition. Rising dots reduced from 14 to 9. Do not go back to rememberInfiniteTransition for the backdrop.
+- rememberRevealedLength: 32 ms steps of target/40 characters (was 16 ms, target/80) so long answers are laid out about 4x less during the typing reveal.
+- LocalRephraser.SYSTEM_PROMPT now asks for a lead sentence, one bullet per herb with every relevant point in full sentences, warnings in their own sentence, no padding. KNOWLEDGE prompt no longer forces three lines.
+- LocalRephraser.polish(): strips markdown marks, normalizes bullets to the bullet sign, removes repeated lines, tidies blank lines. formatFallback now prints herb name then one dash line per field.
+- RephraseValidator.validateLocal: limit raised to max(1200, 1.9 x input); new "too_thin" rejection (output under min(30% of input, 320 chars) when input is 240+ chars) so a one-line generic reply falls back to the full encyclopedia text. validateGeneral limit 1100.

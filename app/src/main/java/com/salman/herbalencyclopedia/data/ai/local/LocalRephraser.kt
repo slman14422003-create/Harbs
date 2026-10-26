@@ -29,17 +29,19 @@ object LocalRephraser {
 
     const val SYSTEM_PROMPT =
         "أنت «سيمو» مساعد موسوعة الأعشاب الطبية. أجب عن السؤال بالاعتماد فقط على المعلومات " +
-            "المعطاة لك.\n" +
+            "المعطاة لك، بصياغة عربية سليمة وسلسة كأنك تشرح لشخص أمامك.\n" +
             "القواعد:\n" +
-            "1) ابدأ بالجواب مباشرة في جملة واحدة واضحة.\n" +
-            "2) ثم اذكر كل عشبة في سطر مستقل يبدأ بـ «• » ثم اسم العشبة ثم نقطتان ثم المعلومة مختصرة.\n" +
-            "3) لا تضف أي معلومة أو رقم أو نصيحة غير موجودة في المعلومات المعطاة، ولا تحذف أي تحذير أو ضرر مذكور.\n" +
-            "4) اكتب بالعربية الفصحى المبسطة فقط وبدون رموز تنسيق مثل ** أو #.\n" +
+            "1) ابدأ بجملة تمهيدية واضحة تجيب عن السؤال مباشرة.\n" +
+            "2) ثم اشرح كل عشبة في سطر مستقل يبدأ بـ «• » ثم اسم العشبة ثم نقطتان، واذكر كل ما يخص السؤال " +
+            "من المعلومات المعطاة بجمل تامة مترابطة، ولا تهمل أي معلومة مفيدة.\n" +
+            "3) لا تضف أي معلومة أو رقم أو نصيحة غير موجودة في المعلومات المعطاة، ولا تحذف أي تحذير " +
+            "أو ضرر أو تداخل دوائي مذكور، واكتبه في جملة واضحة مستقلة.\n" +
+            "4) اكتب بعربية فصحى مبسطة صحيحة الإملاء والنحو، بلا حشو ولا تكرار وبدون رموز تنسيق مثل ** أو #.\n" +
             "5) إن لم تكفِ المعلومات للجواب فقل ذلك صراحة."
 
     const val KNOWLEDGE_SYSTEM_PROMPT =
         "أنت «سيمو» مساعد أعشاب. العشبة المسؤول عنها غير موجودة في الموسوعة ولا يتوفر إنترنت للتحقق. " +
-            "أجب باختصار شديد (ثلاثة أسطر كحد أقصى) بالعربية الفصحى المبسطة بمعلومات عامة معروفة فقط، " +
+            "أجب بفقرة أو فقرتين واضحتين بالعربية الفصحى المبسطة بمعلومات عامة معروفة فقط، " +
             "بدون أي أرقام أو جرعات وبدون رموز تنسيق مثل ** أو #. " +
             "إن لم تكن متأكداً من العشبة فقل فقط: لا أعرف هذه العشبة بشكل مؤكد."
 
@@ -70,11 +72,34 @@ object LocalRephraser {
         for (p in select(points)) grouped.getOrPut(p.herbName) { ArrayList() }.add(p)
         return buildString {
             for ((name, list) in grouped) {
-                append("• ").append(name).append(": ")
-                append(list.joinToString(" ") { "(${it.field}) ${trimPoint(it.text)}" })
-                append('\n')
+                if (isNotEmpty()) append('\n')
+                append("• ").append(name).append('\n')
+                for (p in list) append("   – ").append(p.field).append(": ").append(trimPoint(p.text)).append('\n')
             }
         }.trim()
+    }
+
+    private val boldMarks = Regex("(\\*\\*|__|`{1,3}|^#{1,6}\\s*)", RegexOption.MULTILINE)
+    private val bulletStart = Regex("^\\s*[*\\-–—]\\s+", RegexOption.MULTILINE)
+    private val manyBlank = Regex("\\n{3,}")
+    private val manySpaces = Regex("[ \\t]{2,}")
+
+    /** Cleans model output: no markdown marks, uniform bullets, no repeated lines, tidy spacing. */
+    fun polish(raw: String): String {
+        var t = RephraseValidator.stripThinking(raw)
+        t = boldMarks.replace(t, "")
+        t = bulletStart.replace(t, "• ")
+        t = manySpaces.replace(t, " ")
+        val seen = HashSet<String>()
+        val lines = ArrayList<String>()
+        for (line in t.split('\n')) {
+            val clean = line.trimEnd()
+            val key = clean.trim()
+            if (key.length > 12 && !seen.add(key)) continue
+            lines.add(clean)
+        }
+        t = manyBlank.replace(lines.joinToString("\n"), "\n\n").trim()
+        return t
     }
 
     /** يولّد نصاً بمهل تكيفية (أول كلمة / بين الكلمات / سقف). null عند الفشل أو التعليق. */
@@ -172,7 +197,7 @@ object LocalRephraser {
             return null
         }
         if (gotToken.get() && LocalLlmManager.status.value.diagnostic != null) LocalLlmManager.report(null)
-        return RephraseValidator.stripThinking(buffer.toString())
+        return polish(buffer.toString())
     }
 
     suspend fun rephrase(

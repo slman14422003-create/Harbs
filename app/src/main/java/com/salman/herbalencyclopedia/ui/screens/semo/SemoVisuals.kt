@@ -69,6 +69,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate as rotateDraw
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
@@ -89,6 +92,7 @@ private fun fract(x: Float): Float = x - floor(x)
 @Composable
 internal fun SemoBackdrop(thinking: Boolean, modifier: Modifier = Modifier) {
     val smooth = rememberSmoothMotionAllowed()
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -97,55 +101,76 @@ internal fun SemoBackdrop(thinking: Boolean, modifier: Modifier = Modifier) {
         animationSpec = tween(900),
         label = "backdropEnergy"
     )
-    val clock: State<Float>? = if (smooth) {
-        val transition = rememberInfiniteTransition(label = "backdropClock")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing)),
-            label = "backdropPhase"
-        )
-    } else null
 
-    Canvas(modifier.fillMaxSize()) {
-        val phase = clock?.value ?: 0.15f
-        val w = size.width
-        val h = size.height
-        val twoPi = (2.0 * PI).toFloat()
-        val e = energy
-
-        fun blob(color: Color, cx: Float, cy: Float, r: Float, alpha: Float) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(color.copy(alpha = alpha), Color.Transparent),
-                    center = Offset(cx, cy),
-                    radius = r
-                ),
-                radius = r,
-                center = Offset(cx, cy)
-            )
-        }
-
-        blob(primary, w * (0.2f + 0.12f * sin(phase * twoPi)), h * (0.18f + 0.06f * cos(phase * twoPi)), w * 0.8f, 0.2f * e + 0.07f)
-        blob(tertiary, w * (0.85f + 0.1f * cos(phase * twoPi)), h * (0.55f + 0.1f * sin(phase * twoPi)), w * 0.85f, 0.16f * e + 0.05f)
-        blob(secondary, w * (0.3f + 0.15f * sin(phase * twoPi + 2f)), h * 0.98f, w * 0.75f, 0.14f * e + 0.04f)
-
-        if (smooth) {
-            repeat(14) { i ->
-                val seed = fract(i * 0.618034f)
-                val k = 1 + (i % 3)
-                val life = fract(phase * k + seed)
-                val x = w * fract(seed * 7.3f + 0.05f) + sin(phase * k * twoPi + i) * 14.dp.toPx()
-                val y = h * (1f - life)
-                val fade = sin(PI.toFloat() * life)
-                drawCircle(
-                    color = primary.copy(alpha = (0.10f + 0.22f * e) * fade),
-                    radius = (1.5f + (i % 4)) * density,
-                    center = Offset(x, y)
-                )
-            }
+    // Phase is a plain state read only inside the draw block, so a tick redraws the canvas
+    // without recomposing anything. It ticks at a low fixed rate (25 fps idle, 15 fps while the
+    // model is thinking) instead of every vsync, and stops when the window is not focused.
+    var phase by remember { mutableStateOf(0.15f) }
+    LaunchedEffect(smooth, windowFocused, thinking) {
+        if (!smooth || !windowFocused) return@LaunchedEffect
+        val periodNs = 24_000_000_000L
+        val stepMs = if (thinking) 66L else 40L
+        val origin = System.nanoTime() - (phase * periodNs).toLong()
+        while (true) {
+            delay(stepMs)
+            phase = ((System.nanoTime() - origin) % periodNs).toFloat() / periodNs
         }
     }
+
+    Box(
+        modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val twoPi = (2.0 * PI).toFloat()
+                val dotShift = 14.dp.toPx()
+                val density = this.density
+
+                // Gradient brushes are built once per size/theme; motion is a cheap translate.
+                val r1 = w * 0.8f
+                val r2 = w * 0.85f
+                val r3 = w * 0.75f
+                val c1 = Offset(w * 0.2f, h * 0.18f)
+                val c2 = Offset(w * 0.85f, h * 0.55f)
+                val c3 = Offset(w * 0.3f, h * 0.98f)
+                val b1 = Brush.radialGradient(listOf(primary, Color.Transparent), c1, r1)
+                val b2 = Brush.radialGradient(listOf(tertiary, Color.Transparent), c2, r2)
+                val b3 = Brush.radialGradient(listOf(secondary, Color.Transparent), c3, r3)
+
+                onDrawBehind {
+                    val t = phase
+                    val e = energy
+                    val ang = t * twoPi
+
+                    translate(w * 0.12f * sin(ang), h * 0.06f * cos(ang)) {
+                        drawCircle(b1, radius = r1, center = c1, alpha = (0.2f * e + 0.07f).coerceIn(0f, 1f))
+                    }
+                    translate(w * 0.1f * cos(ang), h * 0.1f * sin(ang)) {
+                        drawCircle(b2, radius = r2, center = c2, alpha = (0.16f * e + 0.05f).coerceIn(0f, 1f))
+                    }
+                    translate(w * 0.15f * sin(ang + 2f), 0f) {
+                        drawCircle(b3, radius = r3, center = c3, alpha = (0.14f * e + 0.04f).coerceIn(0f, 1f))
+                    }
+
+                    if (smooth) {
+                        repeat(9) { i ->
+                            val seed = fract(i * 0.618034f)
+                            val k = 1 + (i % 3)
+                            val life = fract(t * k + seed)
+                            val x = w * fract(seed * 7.3f + 0.05f) + sin(ang * k + i) * dotShift
+                            val y = h * (1f - life)
+                            val fade = sin(PI.toFloat() * life)
+                            drawCircle(
+                                color = primary.copy(alpha = (0.10f + 0.22f * e) * fade),
+                                radius = (1.5f + (i % 4)) * density,
+                                center = Offset(x, y)
+                            )
+                        }
+                    }
+                }
+            }
+    )
 }
 
 @Composable
@@ -330,9 +355,11 @@ internal fun rememberRevealedLength(key: Any, target: Int, enabled: Boolean): In
         if (!enabled) {
             shown = target
         } else {
-            val step = maxOf(2, target / 80)
+            // Long answers re-layout the whole text on every step: fewer, larger steps keep the same
+            // reveal duration with about a quarter of the layout passes.
+            val step = maxOf(3, target / 40)
             while (shown < target) {
-                delay(16)
+                delay(32)
                 shown = min(target, shown + step)
             }
             if (shown > target) shown = target

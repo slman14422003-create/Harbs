@@ -133,8 +133,11 @@ object RephraseValidator {
         if (arabicRatio(output) < 0.7) return Result(false, "not_arabic")
 
         val inputLength = points.sumOf { it.text.length + it.herbName.length }
-        val maxLength = maxOf(900, (inputLength * 1.6).toInt())
+        val maxLength = maxOf(1200, (inputLength * 1.9).toInt())
         if (output.length > maxLength) return Result(false, "too_long")
+        // A one-line generic reply ("has many benefits") is not an answer: fall back to the full encyclopedia text.
+        val minLength = minOf((inputLength * 0.3).toInt(), 320)
+        if (inputLength >= 240 && output.length < minLength) return Result(false, "too_thin")
 
         val inputNumbers = digitsOf(points.joinToString(" ") { it.text })
         if (digitsOf(output).any { it !in inputNumbers }) return Result(false, "invented_number")
@@ -170,7 +173,7 @@ object RephraseValidator {
     fun validateGeneral(rawOutput: String): Result {
         val output = stripThinking(rawOutput)
         if (output.length < MIN_CHARS) return Result(false, "short")
-        if (output.length > 700) return Result(false, "too_long")
+        if (output.length > 1100) return Result(false, "too_long")
         if (hasForeignScript(output)) return Result(false, "foreign_script")
         if (arabicRatio(output) < 0.85) return Result(false, "not_arabic")
         if (digitsOf(output).isNotEmpty()) return Result(false, "has_numbers")
