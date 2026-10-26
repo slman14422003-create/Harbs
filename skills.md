@@ -71,9 +71,8 @@
 - Cause: GlassTopBar wraps an experimental Material3 API; every screen that calls it needs @OptIn(ExperimentalMaterial3Api::class).
 - Fix: annotate the screen composable (done). Check: any new screen using GlassTopBar must copy the annotation from HelpScreen.
 
-## local-llm-memory-budget
-- LocalLlmGate.budget(context) picks LOW (<4500 MB), MID (<7000 MB) or HIGH by reported RAM: maxTokens (KV cache) 2048/3072/4096, grounding points 6/8/10, chars per point 240/300/320, answer cap 900/1300/1800 chars, idle unload 30/45/60 s.
-- LiteRtLmEngine.load(path, preferGpu, maxTokens): EngineConfig(maxNumTokens = N) is tried first; if the model rejects it the engine is rebuilt with the model default (0 = default).
-- LocalRephraser: one generation at a time (Mutex), partial text pushed to the UI at most every 150 ms (was every token, rebuilding the whole string each time), generation is cancelled once the answer cap is passed and the text is cut at the last line/sentence end. The cap is skipped for stripThinking (Qwen) models because hidden thinking text counts toward length.
-- LocalLlmManager.endUse(): unloads immediately when the system reports lowMemory, otherwise after budget().idleUnloadMs.
-- If answers look too short on a LOW device, raise LOW.maxAnswerChars first, then LOW.maxTokens (keep points x chars + answer under maxTokens).
+## local-llm-own-thread
+- The earlier "memory budget" change (point limits, answer cap, KV cap, shorter prompts) was removed on purpose: it shortened answers. Never cap or shorten local answers again unless asked.
+- LocalLlmThread (data/ai/local/LocalLlmThread.kt): 2 daemon threads at nice 9 (below default, above background cgroup at 10). Engine load (LocalLlmManager.loadIfNeeded), the engine flow (flowOn) and the whole LocalRephraser.generate body run on it, so native workers created at load inherit the low priority.
+- LocalRephraser.generate: partial text goes from the LLM thread to the caller through a CONFLATED channel (UI always gets only the latest text, no queue); partials are also built at most every 120 ms; generation is serialized by a Mutex.
+- Final text returned to the pipeline is the full, untouched model output.

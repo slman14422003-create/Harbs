@@ -10,13 +10,12 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
 interface LocalLlmEngine {
     val isLoaded: Boolean
-    fun load(modelPath: String, preferGpu: Boolean = false, maxTokens: Int = 0)
+    fun load(modelPath: String, preferGpu: Boolean = false)
     fun generate(systemPrompt: String, userPrompt: String): Flow<String>
     fun release()
 }
@@ -31,43 +30,42 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
     override val isLoaded: Boolean
         get() = synchronized(lock) { engine != null }
 
-    private fun build(modelPath: String, backend: Backend, maxTokens: Int): Engine {
-        val config = if (maxTokens > 0) {
-            EngineConfig(modelPath = modelPath, backend = backend, maxNumTokens = maxTokens, cacheDir = appContext.cacheDir.path)
-        } else {
-            EngineConfig(modelPath = modelPath, backend = backend, cacheDir = appContext.cacheDir.path)
-        }
-        val created = Engine(config)
-        try {
-            created.initialize()
-        } catch (t: Throwable) {
-            runCatching { created.close() }
-            throw t
-        }
-        return created
-    }
-
-    /** Tries with a capped context first (smaller KV cache); falls back to the model default if rejected. */
-    private fun buildWithCap(modelPath: String, backend: Backend, maxTokens: Int): Engine {
-        if (maxTokens > 0) {
-            val capped = runCatching { build(modelPath, backend, maxTokens) }.getOrNull()
-            if (capped != null) return capped
-        }
-        return build(modelPath, backend, 0)
-    }
-
-    override fun load(modelPath: String, preferGpu: Boolean, maxTokens: Int) {
+    override fun load(modelPath: String, preferGpu: Boolean) {
         synchronized(lock) {
             if (engine != null) return
             foldSystem = File(modelPath).name.lowercase().contains("qwen")
             if (preferGpu) {
-                val gpu = runCatching { buildWithCap(modelPath, Backend.GPU(), maxTokens) }.getOrNull()
+                // GPU يخفّف الحمل عن المعالج كثيراً؛ إن فشل نرجع للمعالج بلا خطأ للمستخدم.
+                val gpu = runCatching {
+                    val e = Engine(
+                        EngineConfig(modelPath = modelPath, backend = Backend.GPU(), cacheDir = appContext.cacheDir.path)
+                    )
+                    try {
+                        e.initialize()
+                    } catch (t: Throwable) {
+                        runCatching { e.close() }
+                        throw t
+                    }
+                    e
+                }.getOrNull()
                 if (gpu != null) {
                     engine = gpu
                     return
                 }
             }
-            engine = buildWithCap(modelPath, Backend.CPU(), maxTokens)
+            val config = EngineConfig(
+                modelPath = modelPath,
+                backend = Backend.CPU(),
+                cacheDir = appContext.cacheDir.path
+            )
+            val created = Engine(config)
+            try {
+                created.initialize()
+            } catch (e: Throwable) {
+                runCatching { created.close() }
+                throw e
+            }
+            engine = created
         }
     }
 
@@ -97,7 +95,7 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
                 throw IllegalStateException("[" + mode + "] " + e.message, e)
             }
         }
-    }.flowOn(Dispatchers.IO)
+    }.flowOn(LocalLlmThread.dispatcher)
 
     private suspend fun runConversation(
         current: Engine,

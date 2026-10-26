@@ -55,29 +55,4 @@ object LocalLlmGate {
     /** Whether the downloadable local model option should be visible and usable at all. */
     fun isAvailable(context: Context, ecoMode: Boolean): Boolean =
         !ecoMode && !isWeakDevice(context) && isSupportedAbi()
-
-    /**
-     * Memory budget for one generation. Smaller RAM means a smaller KV cache (maxTokens),
-     * fewer grounding points in the prompt, a shorter answer and a faster unload after use.
-     */
-    data class Budget(
-        val maxTokens: Int,
-        val maxPoints: Int,
-        val pointChars: Int,
-        val maxAnswerChars: Int,
-        val idleUnloadMs: Long
-    )
-
-    val LOW = Budget(maxTokens = 2048, maxPoints = 6, pointChars = 240, maxAnswerChars = 900, idleUnloadMs = 30_000L)
-    val MID = Budget(maxTokens = 3072, maxPoints = 8, pointChars = 300, maxAnswerChars = 1300, idleUnloadMs = 45_000L)
-    val HIGH = Budget(maxTokens = 4096, maxPoints = 10, pointChars = 320, maxAnswerChars = 1800, idleUnloadMs = 60_000L)
-
-    fun budget(context: Context): Budget {
-        val mb = totalRamMb(context)
-        return when {
-            mb < 4500L -> LOW
-            mb < 7000L -> MID
-            else -> HIGH
-        }
-    }
 }

@@ -2,10 +2,13 @@ package com.salman.herbalencyclopedia.data.ai.local
 
 import com.salman.herbalencyclopedia.data.search.GroundedPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -17,11 +20,12 @@ object LocalRephraser {
     const val IDLE_TIMEOUT_MS = 60_000L
     const val ABSOLUTE_TIMEOUT_MS = 420_000L
 
-    private const val FALLBACK_MAX_POINTS = 10
-    private const val FALLBACK_POINT_CHARS = 320
-    private const val PARTIAL_INTERVAL_MS = 150L
+    private const val PARTIAL_INTERVAL_MS = 120L
 
-    private val generationLock = kotlinx.coroutines.sync.Mutex()
+    private val generationLock = Mutex()
+
+    private const val MAX_POINTS = 10
+    private const val MAX_POINT_CHARS = 320
 
     const val SYSTEM_PROMPT =
         "أنت «سيمو» مساعد موسوعة الأعشاب الطبية. أجب عن السؤال بالاعتماد فقط على المعلومات " +
@@ -39,30 +43,21 @@ object LocalRephraser {
             "بدون أي أرقام أو جرعات وبدون رموز تنسيق مثل ** أو #. " +
             "إن لم تكن متأكداً من العشبة فقل فقط: لا أعرف هذه العشبة بشكل مؤكد."
 
-    private fun trimPoint(text: String, limit: Int): String {
+    private fun trimPoint(text: String): String {
         val t = text.trim()
-        return if (t.length > limit) t.take(limit).trimEnd() + "…" else t
-    }
-
-    /** Cuts an over-long answer at the last line or sentence end so it never stops mid-word. */
-    private fun cutAtBoundary(text: String, limit: Int): String {
-        if (text.length <= limit) return text
-        val head = text.take(limit)
-        val cut = maxOf(head.lastIndexOf('\n'), head.lastIndexOf('.'), head.lastIndexOf('\u061F'))
-        return (if (cut > limit / 2) head.take(cut + 1) else head).trimEnd()
+        return if (t.length > MAX_POINT_CHARS) t.take(MAX_POINT_CHARS).trimEnd() + "…" else t
     }
 
     /** النقاط التي تُرسَل فعلاً للنموذج (نفسها تُستعمل في التحقق). */
-    fun select(points: List<GroundedPoint>): List<GroundedPoint> = points.take(LocalLlmManager.budget().maxPoints)
+    fun select(points: List<GroundedPoint>): List<GroundedPoint> = points.take(MAX_POINTS)
 
     fun buildUserPrompt(question: String, points: List<GroundedPoint>, noThink: Boolean = false): String = buildString {
         append("السؤال: ").append(question.trim()).append("\n\nالمعلومات:\n")
         val grouped = LinkedHashMap<String, MutableList<GroundedPoint>>()
         for (p in points) grouped.getOrPut(p.herbName) { ArrayList() }.add(p)
-        val pointChars = LocalLlmManager.budget().pointChars
         for ((name, list) in grouped) {
             append('[').append(name).append("]\n")
-            for (p in list) append("- ").append(p.field).append(": ").append(trimPoint(p.text, pointChars)).append('\n')
+            for (p in list) append("- ").append(p.field).append(": ").append(trimPoint(p.text)).append('\n')
             append('\n')
         }
         append("أجب الآن عن السؤال وفق القواعد.")
@@ -72,11 +67,11 @@ object LocalRephraser {
     /** جواب منسَّق مباشرة من النقاط (بلا نموذج) عند فشل النموذج أو عدم كفاية الجواب المحلي. */
     fun formatFallback(points: List<GroundedPoint>): String {
         val grouped = LinkedHashMap<String, MutableList<GroundedPoint>>()
-        for (p in points.take(FALLBACK_MAX_POINTS)) grouped.getOrPut(p.herbName) { ArrayList() }.add(p)
+        for (p in select(points)) grouped.getOrPut(p.herbName) { ArrayList() }.add(p)
         return buildString {
             for ((name, list) in grouped) {
                 append("• ").append(name).append(": ")
-                append(list.joinToString(" ") { "(${it.field}) ${trimPoint(it.text, FALLBACK_POINT_CHARS)}" })
+                append(list.joinToString(" ") { "(${it.field}) ${trimPoint(it.text)}" })
                 append('\n')
             }
         }.trim()
@@ -89,12 +84,31 @@ object LocalRephraser {
         stripThinking: Boolean,
         onPartial: ((String) -> Unit)?
     ): String? {
-        return generationLock.withLock {
-            val engine = LocalLlmManager.loadIfNeeded() ?: return@withLock null
+        // Everything heavy (load, collecting chunks, string work) runs on the dedicated low-priority
+        // threads. Partial text reaches the caller (UI) through a conflated channel, so the UI only
+        // ever receives the latest text and never queues work.
+        return coroutineScope {
+            val partials = if (onPartial != null) Channel<String>(Channel.CONFLATED) else null
+            val sink: ((String) -> Unit)? = partials?.let { ch -> { text: String -> ch.trySend(text) } }
+            val forwarder = if (partials != null && onPartial != null) {
+                launch {
+                    for (text in partials) onPartial(text)
+                }
+            } else null
             try {
-                runGeneration(engine, system, user, stripThinking, onPartial)
+                withContext(LocalLlmThread.dispatcher) {
+                    generationLock.withLock {
+                        val engine = LocalLlmManager.loadIfNeeded() ?: return@withLock null
+                        try {
+                            runGeneration(engine, system, user, stripThinking, sink)
+                        } finally {
+                            LocalLlmManager.endUse()
+                        }
+                    }
+                }
             } finally {
-                LocalLlmManager.endUse()
+                partials?.close()
+                forwarder?.cancel()
             }
         }
     }
@@ -110,7 +124,6 @@ object LocalRephraser {
         val lastActivity = AtomicLong(System.currentTimeMillis())
         val gotToken = AtomicBoolean(false)
         val stalled = AtomicBoolean(false)
-        val answerCap = LocalLlmManager.budget().maxAnswerChars
         var lastPartialAt = 0L
         val finished = try {
             withTimeoutOrNull(ABSOLUTE_TIMEOUT_MS) {
@@ -120,17 +133,13 @@ object LocalRephraser {
                             gotToken.set(true)
                             lastActivity.set(System.currentTimeMillis())
                             buffer.append(chunk)
-                            val visibleLength = buffer.length
                             if (onPartial != null) {
                                 val now = System.currentTimeMillis()
                                 if (now - lastPartialAt >= PARTIAL_INTERVAL_MS) {
                                     lastPartialAt = now
                                     val partial = if (stripThinking) RephraseValidator.stripThinking(buffer.toString()) else buffer.toString()
-                                    onPartial(cutAtBoundary(partial, answerCap))
+                                    onPartial(partial)
                                 }
-                            }
-                            if (!stripThinking && visibleLength > answerCap + 200) {
-                                throw CancellationException("answer cap reached")
                             }
                         }
                     }
@@ -163,7 +172,7 @@ object LocalRephraser {
             return null
         }
         if (gotToken.get() && LocalLlmManager.status.value.diagnostic != null) LocalLlmManager.report(null)
-        return cutAtBoundary(RephraseValidator.stripThinking(buffer.toString()), answerCap)
+        return RephraseValidator.stripThinking(buffer.toString())
     }
 
     suspend fun rephrase(
