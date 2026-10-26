@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.flowOn
 
 interface LocalLlmEngine {
     val isLoaded: Boolean
-    fun load(modelPath: String, preferGpu: Boolean = false)
+    fun load(modelPath: String, preferGpu: Boolean = false, maxTokens: Int = 0)
     fun generate(systemPrompt: String, userPrompt: String): Flow<String>
     fun release()
 }
@@ -31,42 +31,43 @@ class LiteRtLmEngine(context: Context) : LocalLlmEngine {
     override val isLoaded: Boolean
         get() = synchronized(lock) { engine != null }
 
-    override fun load(modelPath: String, preferGpu: Boolean) {
+    private fun build(modelPath: String, backend: Backend, maxTokens: Int): Engine {
+        val config = if (maxTokens > 0) {
+            EngineConfig(modelPath = modelPath, backend = backend, maxNumTokens = maxTokens, cacheDir = appContext.cacheDir.path)
+        } else {
+            EngineConfig(modelPath = modelPath, backend = backend, cacheDir = appContext.cacheDir.path)
+        }
+        val created = Engine(config)
+        try {
+            created.initialize()
+        } catch (t: Throwable) {
+            runCatching { created.close() }
+            throw t
+        }
+        return created
+    }
+
+    /** Tries with a capped context first (smaller KV cache); falls back to the model default if rejected. */
+    private fun buildWithCap(modelPath: String, backend: Backend, maxTokens: Int): Engine {
+        if (maxTokens > 0) {
+            val capped = runCatching { build(modelPath, backend, maxTokens) }.getOrNull()
+            if (capped != null) return capped
+        }
+        return build(modelPath, backend, 0)
+    }
+
+    override fun load(modelPath: String, preferGpu: Boolean, maxTokens: Int) {
         synchronized(lock) {
             if (engine != null) return
             foldSystem = File(modelPath).name.lowercase().contains("qwen")
             if (preferGpu) {
-                // GPU يخفّف الحمل عن المعالج كثيراً؛ إن فشل نرجع للمعالج بلا خطأ للمستخدم.
-                val gpu = runCatching {
-                    val e = Engine(
-                        EngineConfig(modelPath = modelPath, backend = Backend.GPU(), cacheDir = appContext.cacheDir.path)
-                    )
-                    try {
-                        e.initialize()
-                    } catch (t: Throwable) {
-                        runCatching { e.close() }
-                        throw t
-                    }
-                    e
-                }.getOrNull()
+                val gpu = runCatching { buildWithCap(modelPath, Backend.GPU(), maxTokens) }.getOrNull()
                 if (gpu != null) {
                     engine = gpu
                     return
                 }
             }
-            val config = EngineConfig(
-                modelPath = modelPath,
-                backend = Backend.CPU(),
-                cacheDir = appContext.cacheDir.path
-            )
-            val created = Engine(config)
-            try {
-                created.initialize()
-            } catch (e: Throwable) {
-                runCatching { created.close() }
-                throw e
-            }
-            engine = created
+            engine = buildWithCap(modelPath, Backend.CPU(), maxTokens)
         }
     }
 

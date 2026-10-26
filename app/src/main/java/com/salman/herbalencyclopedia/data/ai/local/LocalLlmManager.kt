@@ -48,8 +48,6 @@ object LocalLlmManager {
 
     private const val MIN_AVAILABLE_RAM_BYTES = 250L * 1024 * 1024
     private const val MIN_VALID_FILE_BYTES = 20L * 1024 * 1024
-    /** يبقى النموذج في الذاكرة بعد آخر استخدام ثم يُفرَّغ تلقائياً (إعادة التحميل أبطأ من الاحتفاظ به قليلاً). */
-    private const val IDLE_UNLOAD_MS = 60_000L
     /** أقصى انتظار لانتهاء توليد جارٍ قبل إغلاق المحرك. */
     private const val CLOSE_WAIT_MS = 20_000L
 
@@ -95,6 +93,20 @@ object LocalLlmManager {
             _status.value = _status.value.copy(errorCode = ERR_CRASHED)
         }
         scope.launch { refresh() }
+    }
+
+    fun budget(): LocalLlmGate.Budget =
+        appContext?.let { LocalLlmGate.budget(it) } ?: LocalLlmGate.HIGH
+
+    private fun systemLowMemory(): Boolean {
+        val am = appContext?.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        return try {
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            info.lowMemory
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun ctx(): Context = appContext ?: throw IllegalStateException("LocalLlmManager not initialised")
@@ -453,7 +465,7 @@ object LocalLlmManager {
             try {
                 val created = current ?: LiteRtLmEngine(ctx())
                 store?.loadInProgress = true
-                created.load(modelFile(spec).absolutePath, spec.preferGpu && store?.gpuDisabled != true)
+                created.load(modelFile(spec).absolutePath, spec.preferGpu && store?.gpuDisabled != true, budget().maxTokens)
                 store?.loadInProgress = false
                 engine = created
                 activeUses.incrementAndGet()
@@ -479,8 +491,13 @@ object LocalLlmManager {
         if (activeUses.decrementAndGet() <= 0) {
             activeUses.set(0)
             idleJob?.cancel()
+            if (systemLowMemory()) {
+                release()
+                return
+            }
+            val idleMs = budget().idleUnloadMs
             idleJob = scope.launch {
-                delay(IDLE_UNLOAD_MS)
+                delay(idleMs)
                 if (activeUses.get() == 0) release()
             }
         }
