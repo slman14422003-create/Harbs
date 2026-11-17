@@ -53,7 +53,7 @@ private fun tone(hue: Color, saturation: Float, value: Float): Color {
  * بنفس القوة والتناسق الكاملين كأي لوحة يدوية، بدل أن تبقى محايدة وتُطبَّق
  * كلمعة سطحية فوق تصميم غير ملوّن فعلياً.
  */
-private fun lightSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean): androidx.compose.material3.ColorScheme {
+private fun lightSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean, paper: Boolean = false): androidx.compose.material3.ColorScheme {
     // خيار "بدون تلوين": تشبّع كل الأدوار اللونية يُصفَّر هنا (بغضّ النظر
     // عمّا تطلبه كل tone() أدناه)، فتنتج نفس درجات السطوع المدروسة تماماً
     // لكن رمادية محضة — الخلفية تصبح أبيض عملياً (سطوع 0.99 بلا تشبّع)
@@ -81,9 +81,9 @@ private fun lightSchemeFor(hue: Color, sec: Color, ter: Color, neutral: Boolean)
         // فتُقرأ البطاقات كطبقات منفصلة فعلياً ويتمايز كل ثيم عن الآخر
         // بصرياً. onSurface/onBackground (V=0.16) بلا تغيير — الفارق مع
         // أي من هذه القيم (V=0.72 فما فوق) هائل أصلاً فلا خطر على وضوح النص.
-        background = t(hue, 0.10f, 0.97f),
+        background = t(hue, if (paper) 0.17f else 0.10f, if (paper) 0.96f else 0.97f),
         onBackground = t(hue, 0.20f, 0.16f),
-        surface = t(hue, 0.10f, 0.97f),
+        surface = t(hue, if (paper) 0.17f else 0.10f, if (paper) 0.96f else 0.97f),
         onSurface = t(hue, 0.20f, 0.16f),
         surfaceVariant = t(hue, 0.20f, 0.88f),
         // تباين أعلى للنص الثانوي (الوصف/العناوين الفرعية): 0.34→0.28
@@ -218,7 +218,7 @@ private fun ColorScheme.animated(): ColorScheme {
 fun HerbalEncyclopediaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
-    palette: ThemePalette = ThemePalette.LEAF,
+    palette: ThemePalette = ThemePalette.HERBAL,
     fontScale: Int = 0,
     content: @Composable () -> Unit
 ) {
@@ -237,7 +237,7 @@ fun HerbalEncyclopediaTheme(
             }
         }
         darkTheme -> darkSchemeFor(palette.light40, palette.secondary40, palette.tertiary40, neutral = palette == ThemePalette.NONE)
-        else -> lightSchemeFor(palette.light40, palette.secondary40, palette.tertiary40, neutral = palette == ThemePalette.NONE)
+        else -> lightSchemeFor(palette.light40, palette.secondary40, palette.tertiary40, neutral = palette == ThemePalette.NONE, paper = palette == ThemePalette.PAPER)
     }.animated()
 
     MaterialTheme(

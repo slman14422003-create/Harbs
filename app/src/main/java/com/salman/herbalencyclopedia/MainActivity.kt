@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
             val dynamicColorPref by container.preferencesRepository.dynamicColor.collectAsState(initial = false)
             val fontScale by container.preferencesRepository.fontScale.collectAsState(initial = 0)
             val themePalette by container.preferencesRepository.themePalette.collectAsState(
-                initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.LEAF
+                initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
             )
             val performanceMode by container.preferencesRepository.performanceMode.collectAsState(
                 initial = PerformanceMode.HIGH_QUALITY

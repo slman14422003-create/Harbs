@@ -33,6 +33,13 @@ import com.salman.herbalencyclopedia.data.model.Herb
 import com.salman.herbalencyclopedia.ui.components.*
 import com.salman.herbalencyclopedia.ui.theme.entranceFade
 import com.salman.herbalencyclopedia.ui.theme.staggeredEntrance
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.sp
+import com.salman.herbalencyclopedia.ui.theme.HerbNameStyle
+import com.salman.herbalencyclopedia.ui.theme.ScientificNameStyle
 import java.util.Calendar
 
 /**
@@ -81,11 +88,14 @@ private fun greetingForNow(): String {
 fun HomeScreen(
     categories: List<Category>,
     herbs: List<Herb>,
+    favoriteIds: Set<String>,
+    recentIds: List<String>,
     isLoading: Boolean,
     error: String?,
     isAdmin: Boolean,
     onRetry: () -> Unit,
-    onCategoryClick: (Category) -> Unit,
+    onHerbClick: (Herb) -> Unit,
+    onBrowseCategories: () -> Unit,
     onSearchClick: () -> Unit,
     onFavoritesClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -94,33 +104,29 @@ fun HomeScreen(
     onBlendsClick: () -> Unit,
     onSupportClick: () -> Unit = {}
 ) {
-    // مرة واحدة فقط لكل دخول للشاشة — راجع تعليق greetingForNow أعلاه.
     val greeting = remember { greetingForNow() }
     val topBarScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val herbOfDay = remember(herbs) {
+        val pool = herbs.filter { !it.imageUrl.isNullOrBlank() }.ifEmpty { herbs }.sortedBy { it.id }
+        if (pool.isEmpty()) null else {
+            val c = Calendar.getInstance()
+            pool[(c.get(Calendar.YEAR) * 366 + c.get(Calendar.DAY_OF_YEAR)) % pool.size]
+        }
+    }
+    val categoryById = remember(categories) { categories.associateBy { it.id } }
+    val recentFavorites = remember(herbs, favoriteIds) { herbs.filter { it.id in favoriteIds }.take(10) }
+    val recentlyViewed = remember(herbs, recentIds) {
+        val byId = herbs.associateBy { it.id }
+        recentIds.mapNotNull { byId[it] }
+    }
     Scaffold(
         modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        // هذه الشاشة تظهر دائماً فوق OneUiFloatingNavBar (شاشة جذر ضمن
-        // topRoutes)، والـBox الخارجي في HerbalNavGraph يكون قد حجز أصلاً
-        // كامل ارتفاع الشريط العائم (شاملاً حاجز نظام التنقّل السفلي، لأن
-        // الشريط نفسه يطبّق windowInsetsPadding(navigationBars) داخلياً).
-        // لو تُرك Scaffold هنا على قيمته الافتراضية (safeDrawing) سيحجز
-        // إضافياً نفس ارتفاع شريط النظام السفلي من جديد، فتظهر فجوة
-        // فارغة مضاعفة (سماكة/مسافة) بين آخر عنصر بالمحتوى وبين الشريط
-        // العائم نفسه. لذلك نُبقي فقط حجز الحافة العلوية (شريط الحالة)
-        // اللازمة لـGlassTopBar، ونُصفّر الحافة السفلية هنا.
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             GlassTopBar(
                 large = true,
                 scrollBehavior = topBarScroll,
-                // التطبيق بواجهة عربية (RTL)، وMaterial يعكس ترتيب الشريط
-                // العلوي تلقائياً في هذه الحالة: عنصر navigationIcon يظهر
-                // عند الحافة "القائدة" لاتجاه القراءة، وهي أقصى يمين الشاشة
-                // في RTL — بعكس actions التي تظهر عند الحافة المقابلة
-                // (أقصى يسار الشاشة). لذلك أيقونة الدعم المطلوبة "أعلى
-                // الشاشة يمين" توضع هنا في navigationIcon وليس actions، كي
-                // تظهر فعلياً بالزاوية العلوية اليمنى بدل اليسرى.
                 navigationIcon = {
                     GlassIconButton(onClick = onSupportClick) {
                         Icon(Icons.Filled.SupportAgent, contentDescription = tr("الدعم الفني"))
@@ -131,8 +137,6 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // شارة دائرية بهوية التطبيق (نفس أيقونة شاشة البداية)
-                        // بدل عنوان نصي مجرّد، لإحساس علامة تجارية أوضح.
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
@@ -140,20 +144,16 @@ fun HomeScreen(
                                 .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                Icons.Filled.Spa,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Icon(Icons.Filled.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                com.salman.herbalencyclopedia.ui.util.tr("موسوعة الأعشاب الطبية"),
+                                tr("موسوعة الأعشاب الطبية"),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                com.salman.herbalencyclopedia.ui.util.tr(greeting),
+                                tr(greeting),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Medium
@@ -164,114 +164,188 @@ fun HomeScreen(
                 actions = {
                     if (isAdmin) {
                         GlassIconButton(onClick = onAdminClick, modifier = Modifier.padding(end = 4.dp)) {
-                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = com.salman.herbalencyclopedia.ui.util.tr("لوحة التحكم"))
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = tr("لوحة التحكم"))
                         }
                     }
                 }
             )
         }
     ) { padding ->
-        Column(
-            Modifier
-                .padding(padding)
-                .fillMaxSize()
+        PullToRefreshBox(
+            isRefreshing = isLoading && herbs.isNotEmpty(),
+            onRefresh = onRetry,
+            modifier = Modifier.padding(padding).fillMaxSize()
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .entranceFade(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickAction(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.Search,
-                    label = tr("بحث"),
-                    onClick = onSearchClick
-                )
-                QuickAction(
-                    modifier = Modifier.weight(1.35f),
-                    icon = Icons.Filled.AutoAwesome,
-                    label = tr("سيمو"),
-                    onClick = onSemoClick,
-                    highlighted = true
-                )
-                QuickAction(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.Blender,
-                    label = tr("الخلطات"),
-                    onClick = onBlendsClick
-                )
-            }
-
-            // "سحب للتحديث" (نفس مبدأ فيسبوك/إنستغرام): يفرض جولة حقيقية إلى
-            // خادم Firestore بدل انتظار المزامنة الحيّة الصامتة. onRetry
-            // كان مربوطاً سابقاً فقط بزر "إعادة المحاولة" الذي يظهر عند
-            // خطأ صريح؛ الآن يُستخدم أيضاً كمصدر تحديث يدوي عبر السحب لأسفل
-            // في أي وقت، لا عند الخطأ فقط.
-            PullToRefreshBox(
-                isRefreshing = isLoading && categories.isNotEmpty(),
-                onRefresh = onRetry,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                when {
-                    // كان الشرط هنا `isLoading` وحدها: أي تحديث يدوي (حتى
-                    // سحب-للتحديث فوق بيانات مُحمَّلة أصلاً) يُخفي الشبكة
-                    // كاملة خلف مؤشّر تحميل عام لحظياً، فيختفي كل المحتوى
-                    // المعروض فعلاً ثم يظهر من جديد — وهذا يُبطل الغرض من
-                    // "سحب للتحديث" على طريقة فيسبوك أصلاً (يبقى المحتوى
-                    // القديم ظاهراً أثناء التحديث، ومؤشر السحب وحده يدل على
-                    // التقدّم). الآن يظهر مؤشر التحميل الكامل فقط في التحميل
-                    // الأول الحقيقي (لا بيانات معروضة أصلاً بعد).
-                    isLoading && categories.isEmpty() -> LoadingView(
-                        Modifier.fillMaxSize(),
-                        message = tr("جاري تحميل بيانات الموسوعة...")
-                    )
-                    // بنفس المبدأ: خطأ أثناء تحديث بيانات مُحمَّلة أصلاً لا
-                    // يجب أن يُخفي تلك البيانات — تماماً كما يبقي معالج
-                    // المزامنة الحيّة في AppViewModel.init البيانات القديمة
-                    // ظاهرة ويُسجّل الخطأ فقط بدل مسحها بالكامل.
-                    error != null && categories.isEmpty() -> ErrorView(error, onRetry, Modifier.fillMaxSize())
-                    categories.isEmpty() -> EmptyView(tr("لا توجد تصنيفات بعد"), Modifier.fillMaxSize())
-                    // كانت هذه شبكة (LazyVerticalGrid) تعرض عدة أعمدة، فتظهر
-                    // بطاقات التصنيفات جنباً إلى جنب. الآن قائمة عمودية واحدة
-                    // (LazyColumn) تعرض كل بطاقة بعرض كامل تحت التي قبلها،
-                    // مثل باقي قوائم التطبيق (الأعشاب/المفضلة/الخلطات).
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp, end = 16.dp,
-                            bottom = 20.dp + LocalBottomBarInset.current
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // عنوان قسم بسيط أعلى القائمة يمنحها تنظيماً بصرياً
-                        // أوضح بدل انتقال البطاقات مباشرة تحت أزرار الإجراءات
-                        // السريعة بلا أي فاصل أو تسمية.
-                        item(key = "categories_header") {
-                            Text(
-                                tr("التصنيفات"),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                            )
+            when {
+                isLoading && herbs.isEmpty() -> HomeSkeleton(Modifier.fillMaxSize())
+                error != null && herbs.isEmpty() -> ErrorView(error, onRetry, Modifier.fillMaxSize())
+                herbs.isEmpty() -> EmptyView(tr("لا توجد أعشاب"), Modifier.fillMaxSize())
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp + LocalBottomBarInset.current),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item(key = "quick") {
+                        Row(
+                            Modifier.fillMaxWidth().entranceFade(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuickAction(Modifier.weight(1f), Icons.Filled.Search, tr("بحث"), onSearchClick)
+                            QuickAction(Modifier.weight(1.35f), Icons.Filled.AutoAwesome, tr("سيمو"), onSemoClick, highlighted = true)
+                            QuickAction(Modifier.weight(1f), Icons.Filled.Blender, tr("الخلطات"), onBlendsClick)
                         }
-                        itemsIndexed(categories, key = { _, category -> category.id }) { index, category ->
-                            CategoryCard(
-                                category = category,
-                                herbCount = herbs.count { it.categoryId == category.id },
-                                onClick = { onCategoryClick(category) },
-                                // بدل ظهور كل البطاقات دفعة واحدة، كل بطاقة تتلاشى
-                                // وتنزلق للأعلى بعد اللي قبلها بفارق بسيط — مرة
-                                // واحدة عند تحميل الشاشة، بلا أي تكرار لانهائي.
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateItem()
-                                    .staggeredEntrance(index)
+                    }
+                    herbOfDay?.let { herb ->
+                        item(key = "hotd") {
+                            HerbOfTheDayCard(
+                                herb = herb,
+                                accent = herb.categoryId?.let { categoryById[it] }?.let { categoryAccent(it) }
+                                    ?: MaterialTheme.colorScheme.primary,
+                                onClick = { onHerbClick(herb) },
+                                modifier = Modifier.entranceFade(60L)
                             )
                         }
                     }
+                    item(key = "browse") {
+                        BrowseCategoriesRow(count = categories.size, onClick = onBrowseCategories)
+                    }
+                    if (recentFavorites.isNotEmpty()) {
+                        item(key = "fav-title") {
+                            SectionHeader(tr("المفضلة الأخيرة"), tr("عرض الكل"), onFavoritesClick)
+                        }
+                        item(key = "fav-row") {
+                            HerbRow(recentFavorites, categoryById, onHerbClick)
+                        }
+                    }
+                    if (recentlyViewed.isNotEmpty()) {
+                        item(key = "recent-title") { SectionHeader(tr("شوهدت مؤخراً")) }
+                        item(key = "recent-row") { HerbRow(recentlyViewed, categoryById, onHerbClick) }
+                    }
+                    if (recentFavorites.isEmpty() && recentlyViewed.isEmpty()) {
+                        item(key = "start") {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                PlantIllustration(size = 96.dp)
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    tr("ابدأ باستكشاف الأعشاب، وستظهر هنا مفضلتك وما شاهدته مؤخراً."),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        if (action != null) TextButton(onClick = onAction) { Text(action) }
+    }
+}
+
+@Composable
+private fun HerbRow(herbs: List<Herb>, categoryById: Map<String, Category>, onHerbClick: (Herb) -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 4.dp)
+    ) {
+        items(herbs, key = { it.id }) { herb ->
+            HerbImageCard(
+                herb = herb,
+                isFavorite = false,
+                onClick = { onHerbClick(herb) },
+                onToggleFavorite = null,
+                modifier = Modifier.width(150.dp).height(190.dp),
+                accent = herb.categoryId?.let { categoryById[it] }?.let { categoryAccent(it) }
+                    ?: MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowseCategoriesRow(count: Int, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Category, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(tr("تصفّح التصنيفات"), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "$count " + tr("تصنيف"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HerbOfTheDayCard(herb: Herb, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(24.dp)
+    val eco = !com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode.current.isHighQuality
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(240.dp)
+            .then(if (eco) Modifier else Modifier.shadow(8.dp, shape, ambientColor = accent.copy(alpha = 0.4f), spotColor = accent.copy(alpha = 0.4f)))
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            HerbImageFill(herb.imageUrl, accent, Modifier.herbSharedImage(herb.id))
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color(0xF20F1A0B))
+                )
+            )
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(14.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.tertiary)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text(tr("عشبة اليوم"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onTertiary, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                Text(herb.name, style = HerbNameStyle.copy(fontSize = 32.sp, lineHeight = 42.sp), color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (herb.scientificName.isNotBlank()) {
+                    Text(herb.scientificName, style = ScientificNameStyle, color = Color.White.copy(alpha = 0.75f))
                 }
             }
         }

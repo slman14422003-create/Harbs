@@ -565,7 +565,17 @@ internal fun SwitchRow(
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+        Switch(
+            checked = checked,
+            onCheckedChange = {
+                haptic.performHapticFeedback(
+                    if (it) androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn
+                    else androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOff
+                )
+                onCheckedChange(it)
+            }
+        )
     }
 }
 

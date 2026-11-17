@@ -24,6 +24,10 @@ import com.salman.herbalencyclopedia.ui.components.OneUiFloatingNavBar
 import com.salman.herbalencyclopedia.ui.components.OneUiNavItem
 import com.salman.herbalencyclopedia.ui.components.OneUiNavigationRail
 import com.salman.herbalencyclopedia.ui.components.glassBackdropSource
+import com.salman.herbalencyclopedia.ui.components.LocalSharedTransitionScope
+import com.salman.herbalencyclopedia.ui.components.ProvideNavScope
+import com.salman.herbalencyclopedia.ui.components.categoryAccent
+import kotlinx.coroutines.flow.first
 import com.salman.herbalencyclopedia.ui.util.rememberWindowSizeInfo
 import com.salman.herbalencyclopedia.ui.screens.admin.*
 import com.salman.herbalencyclopedia.ui.screens.allherbs.AllHerbsScreen
@@ -46,6 +50,7 @@ import com.salman.herbalencyclopedia.ui.screens.tools.AdminToolsScreen
 import com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed
 import kotlinx.coroutines.launch
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun HerbalNavGraph(
     appViewModel: AppViewModel,
@@ -81,7 +86,7 @@ fun HerbalNavGraph(
     val dynamicColor by preferencesRepository.dynamicColor.collectAsState(initial = true)
     val fontScale by preferencesRepository.fontScale.collectAsState(initial = 0)
     val themePalette by preferencesRepository.themePalette.collectAsState(
-        initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.LEAF
+        initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
     )
     val performanceMode by preferencesRepository.performanceMode.collectAsState(
         initial = com.salman.herbalencyclopedia.ui.theme.PerformanceMode.HIGH_QUALITY
@@ -238,6 +243,8 @@ fun HerbalNavGraph(
             // بلا أي هامش سفلي هنا الآن (قارن بالتعليق أعلاه): NavHost يملأ
             // كامل الصندوق حتى خلف الشريط العائم تماماً، وكل شاشة تتكفّل هي
             // بحجز نفس [navBarHeightDp] كـcontentPadding داخل قائمتها.
+            androidx.compose.animation.SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalSharedTransitionScope provides this) {
             NavHost(
                 navController = navController,
                 startDestination = Screen.Splash.route,
@@ -298,9 +305,61 @@ fun HerbalNavGraph(
                         }
                     )
                 }
-                composable(Screen.Home.route) { HomeScreen(uiState.categories, uiState.herbs, uiState.isLoading, uiState.error, appViewModel.isAdmin, appViewModel::refresh, { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id,c.name)) }, { navController.navigate(Screen.Search.route) }, { navController.navigate(Screen.Favorites.route) }, { navController.navigate(Screen.Settings.route) }, { navController.navigate(Screen.Admin.route) }, { navController.navigate(Screen.SemoAssistant.route) }, { navController.navigate(Screen.Blends.route) }, { navController.navigate(Screen.Support.route) }) }
-                composable(Screen.AllHerbs.route) { var autoRefreshTried by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }; LaunchedEffect(uiState.isLoading, uiState.herbs.isEmpty()) { if (!autoRefreshTried && uiState.herbs.isEmpty() && !uiState.isLoading) { autoRefreshTried = true; appViewModel.refresh() } }; AllHerbsScreen(uiState.herbs, favoriteIds, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, uiState.isLoading, appViewModel::refresh, isLoading = uiState.isLoading) }
-                composable(Screen.Favorites.route) { FavoritesScreen(uiState.herbs.filter { it.id in favoriteIds }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) }
+                composable(Screen.Home.route) {
+                    ProvideNavScope {
+                        val recentIds by preferencesRepository.recentHerbIds.collectAsState(initial = emptyList())
+                        HomeScreen(
+                            categories = uiState.categories,
+                            herbs = uiState.herbs,
+                            favoriteIds = favoriteIds,
+                            recentIds = recentIds,
+                            isLoading = uiState.isLoading,
+                            error = uiState.error,
+                            isAdmin = appViewModel.isAdmin,
+                            onRetry = appViewModel::refresh,
+                            onHerbClick = { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) },
+                            onBrowseCategories = {
+                                scope.launch {
+                                    preferencesRepository.setHerbsTab(0)
+                                    navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true }
+                                }
+                            },
+                            onSearchClick = { navController.navigate(Screen.Search.route) },
+                            onFavoritesClick = { navController.navigate(Screen.Favorites.route) },
+                            onSettingsClick = { navController.navigate(Screen.Settings.route) },
+                            onAdminClick = { navController.navigate(Screen.Admin.route) },
+                            onSemoClick = { navController.navigate(Screen.SemoAssistant.route) },
+                            onBlendsClick = { navController.navigate(Screen.Blends.route) },
+                            onSupportClick = { navController.navigate(Screen.Support.route) }
+                        )
+                    }
+                }
+                composable(Screen.AllHerbs.route) {
+                    ProvideNavScope {
+                        var autoRefreshTried by remember { mutableStateOf(false) }
+                        LaunchedEffect(uiState.isLoading, uiState.herbs.isEmpty()) {
+                            if (!autoRefreshTried && uiState.herbs.isEmpty() && !uiState.isLoading) { autoRefreshTried = true; appViewModel.refresh() }
+                        }
+                        var startTab by remember { mutableStateOf<Int?>(null) }
+                        LaunchedEffect(Unit) { startTab = preferencesRepository.herbsTab.first() }
+                        startTab?.let { tab ->
+                            AllHerbsScreen(
+                                herbs = uiState.herbs,
+                                categories = uiState.categories,
+                                favoriteIds = favoriteIds,
+                                onHerbClick = { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) },
+                                onCategoryClick = { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id, c.name)) },
+                                onToggleFavorite = appViewModel::toggleFavorite,
+                                initialTab = tab,
+                                onTabChange = { t -> scope.launch { preferencesRepository.setHerbsTab(t) } },
+                                isRefreshing = uiState.isLoading,
+                                onRefresh = appViewModel::refresh,
+                                isLoading = uiState.isLoading
+                            )
+                        }
+                    }
+                }
+                composable(Screen.Favorites.route) { ProvideNavScope { FavoritesScreen(uiState.herbs.filter { it.id in favoriteIds }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) } }
                 composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, updateState, downloadState, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { ctx -> appViewModel.checkForUpdate(ctx) }, { ctx, info -> appViewModel.downloadUpdate(ctx, info) }, { ctx -> appViewModel.installUpdate(ctx) }, { ctx -> appViewModel.cancelDownload(ctx) }) }
                 composable(Screen.Search.route) {
                     SearchScreen(
@@ -362,39 +421,34 @@ fun HerbalNavGraph(
                 composable(Screen.Terms.route) {
                     TermsScreen { navController.popBackStack() }
                 }
-                composable(Screen.CategoryHerbs.route, arguments=listOf(navArgument("categoryId"){type=NavType.StringType},navArgument("categoryName"){type=NavType.StringType})) { e -> val id=e.arguments?.getString("categoryId") ?: ""; val name=e.arguments?.getString("categoryName") ?: ""; CategoryHerbsScreen(name, uiState.herbs.filter { it.categoryId==id }, favoriteIds, {navController.popBackStack()}, {h->navController.navigate(Screen.HerbDetail.createRoute(h.id))}, appViewModel::toggleFavorite) }
+                composable(Screen.CategoryHerbs.route, arguments=listOf(navArgument("categoryId"){type=NavType.StringType},navArgument("categoryName"){type=NavType.StringType})) { e -> ProvideNavScope { val id=e.arguments?.getString("categoryId") ?: ""; val name=e.arguments?.getString("categoryName") ?: ""; CategoryHerbsScreen(name, uiState.herbs.filter { it.categoryId==id }, favoriteIds, {navController.popBackStack()}, {h->navController.navigate(Screen.HerbDetail.createRoute(h.id))}, appViewModel::toggleFavorite, accent = uiState.categories.firstOrNull { it.id==id }?.let { categoryAccent(it) } ?: androidx.compose.material3.MaterialTheme.colorScheme.primary) } }
                 composable(
                     Screen.HerbDetail.route,
                     arguments = listOf(navArgument("herbId") { type = NavType.StringType }),
-                    // دخول/خروج مميّز لتفاصيل العشبة: تكبير من المنتصف + تلاشي
-                    // بدل الانزلاق الأفقي العام، لإحساس "فتح البطاقة" بدل تنقّل عادي.
                     enterTransition = {
-                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth()) +
-                            androidx.compose.animation.scaleIn(
-                                com.salman.herbalencyclopedia.ui.theme.AppMotion.silky(),
-                                initialScale = 0.92f
-                            )
+                        if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None else
+                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
                     },
                     exitTransition = {
+                        if (!smoothMotionAllowed) androidx.compose.animation.ExitTransition.None else
                         androidx.compose.animation.fadeOut(
-                            com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(
-                                com.salman.herbalencyclopedia.ui.theme.AppMotion.Quick
-                            )
+                            com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(com.salman.herbalencyclopedia.ui.theme.AppMotion.Quick)
                         )
                     },
                     popEnterTransition = {
+                        if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None else
                         androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
                     },
                     popExitTransition = {
-                        androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth()) +
-                            androidx.compose.animation.scaleOut(
-                                com.salman.herbalencyclopedia.ui.theme.AppMotion.silky(),
-                                targetScale = 0.92f
-                            )
+                        if (!smoothMotionAllowed) androidx.compose.animation.ExitTransition.None else
+                        androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
                     }
                 ) { e ->
-                    uiState.herbs.firstOrNull { it.id == e.arguments?.getString("herbId") }?.let { h ->
-                        HerbDetailScreen(h, h.id in favoriteIds, { navController.popBackStack() }, { appViewModel.toggleFavorite(h.id) }, { navController.navigate(Screen.SendFeedback.createRoute("herb", h.id, h.name)) })
+                    ProvideNavScope {
+                        uiState.herbs.firstOrNull { it.id == e.arguments?.getString("herbId") }?.let { h ->
+                            LaunchedEffect(h.id) { preferencesRepository.addRecentHerb(h.id) }
+                            HerbDetailScreen(h, h.id in favoriteIds, { navController.popBackStack() }, { appViewModel.toggleFavorite(h.id) }, { navController.navigate(Screen.SendFeedback.createRoute("herb", h.id, h.name)) })
+                        }
                     }
                 }
                 composable(Screen.Login.route) { LoginScreen({ navController.popBackStack() }, appViewModel::login) { navController.popBackStack() } }
@@ -605,6 +659,8 @@ fun HerbalNavGraph(
                         )
                     }
                 }
+            }
+            }
             }
             // الشريط العائم السفلي: يُرسم هنا فوق نفس صندوق AmbientBackground/
             // NavHost أعلاه (لا في فتحة bottomBar الخاصة بـScaffold) كي يطفو

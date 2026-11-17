@@ -94,7 +94,9 @@ fun EmptyView(
                     GlassButton(onClick = onAction) { Text(actionLabel) }
                 }
             } else {
-                Icon(
+                if (icon == Icons.Filled.SearchOff) {
+                    PlantIllustration(size = 112.dp)
+                } else Icon(
                     imageVector = icon,
                     contentDescription = null,
                     modifier = Modifier.size(48.dp),

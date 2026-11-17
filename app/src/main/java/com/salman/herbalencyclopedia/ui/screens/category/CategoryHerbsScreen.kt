@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Herb
 import com.salman.herbalencyclopedia.ui.components.EmptyView
-import com.salman.herbalencyclopedia.ui.components.HerbCard
+import com.salman.herbalencyclopedia.ui.components.HerbImageCard
 import com.salman.herbalencyclopedia.ui.util.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -26,12 +26,14 @@ fun CategoryHerbsScreen(
     favoriteIds: Set<String>,
     onBack: () -> Unit,
     onHerbClick: (Herb) -> Unit,
-    onToggleFavorite: (String) -> Unit
+    onToggleFavorite: (String) -> Unit,
+    accent: androidx.compose.ui.graphics.Color = androidx.compose.material3.MaterialTheme.colorScheme.primary
 ) {
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             GlassTopBar(
-                title = { Text(categoryName) },
+                title = { Text(categoryName, style = MaterialTheme.typography.headlineSmall, color = accent) },
                 navigationIcon = {
                     GlassIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع"))
@@ -47,21 +49,23 @@ fun CategoryHerbsScreen(
             // بدل بطاقة ممدودة بعرض الشاشة كاملاً (نفس إصلاح باقي شاشات
             // قوائم الأعشاب).
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 340.dp),
+                columns = GridCells.Adaptive(minSize = 160.dp),
                 modifier = Modifier
                     .padding(padding)
                     .fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 itemsIndexed(herbs, key = { _, h -> h.id }) { index, herb ->
-                    HerbCard(
+                    HerbImageCard(
                         herb = herb,
                         isFavorite = herb.id in favoriteIds,
                         onClick = { onHerbClick(herb) },
                         onToggleFavorite = { onToggleFavorite(herb.id) },
-                        modifier = Modifier.animateItem().staggeredEntrance(index)
+                        modifier = Modifier.height(210.dp).animateItem().staggeredEntrance(index, stepMillis = 30L, maxDelayMillis = 200L),
+                        accent = accent,
+                        sharedImage = true
                     )
                 }
             }

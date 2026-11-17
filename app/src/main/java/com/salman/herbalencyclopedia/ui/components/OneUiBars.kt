@@ -1,5 +1,6 @@
 package com.salman.herbalencyclopedia.ui.components
 
+import kotlin.math.roundToInt
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -219,17 +220,38 @@ fun OneUiFloatingNavBar(
             backdropTintAlphaTop = 0.93f,
             backdropTintAlphaBottom = 0.88f
         ) {
-            Row(
-                modifier = Modifier.padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEach { item ->
-                    OneUiFloatingNavItem(
-                        item = item,
-                        selected = item.route == currentRoute,
-                        onClick = { onItemClick(item) }
+            val selectedIndex = items.indexOfFirst { it.route == currentRoute }
+            val smooth = com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed()
+            val cellWidth = minOf(80.dp, ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 36.dp - 12.dp) / items.size))
+            val cellHeight = 56.dp
+            val slot by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
+                animationSpec = if (smooth) com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy() else androidx.compose.animation.core.snap(),
+                label = "navCapsule"
+            )
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            Box(Modifier.padding(6.dp)) {
+                if (selectedIndex >= 0) {
+                    Box(
+                        Modifier
+                            .offset { androidx.compose.ui.unit.IntOffset((slot * cellWidth.toPx()).roundToInt(), 0) }
+                            .size(cellWidth, cellHeight)
+                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(26.dp))
                     )
+                }
+                Row {
+                    items.forEachIndexed { index, item ->
+                        OneUiFloatingNavItem(
+                            item = item,
+                            selected = index == selectedIndex,
+                            width = cellWidth,
+                            height = cellHeight,
+                            onClick = {
+                                if (index != selectedIndex) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn)
+                                onItemClick(item)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -241,67 +263,32 @@ fun OneUiFloatingNavBar(
 private fun OneUiFloatingNavItem(
     item: OneUiNavItem,
     selected: Boolean,
+    width: androidx.compose.ui.unit.Dp,
+    height: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit
 ) {
-    // كل خصائص التبديل هنا (اللون، حجم الأيقونة، اتساع الكبسولة، ظهور
-    // النص) كانت تُقسَّم سابقاً بين نوعين مختلفين من الحركة: الألوان
-    // بتوين ثابت المدة 140ms، بينما الحجم/الاتساع بنابض snappy() الذي لا
-    // يملك "مدة" ثابتة أصلاً بل يستقر تقريبياً حول 150-200ms. الفارق
-    // البسيط في طريقة الاستقرار بين النوعين كان يخلق إحساساً بعدم
-    // التزامن (اللون يصل لوضعه النهائي بتوقيت مختلف قليلاً عن الحجم/
-    // النص) — وهذا تحديداً ما يجعل الحركة "مو ظابطة". الحل: توحيد كل
-    // الخصائص هنا على نفس نوع النابض وثوابته تماماً، فتصل كلها لوضعها
-    // النهائي معاً كحركة واحدة متماسكة بدل أربع حركات منفصلة قليلاً.
-    // (كل استدعاء snappy() أدناه منفصل عمداً — كل واحد يُستدل نوعه من
-    // موضع استخدامه: Color، IntSize، Float... لكنها كلها تحمل نفس ثابتي
-    // النابض [dampingRatio/stiffness] فتستقر معاً بنفس الإيقاع تماماً.)
-    val background by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy(),
-        label = "navBackground"
-    )
     val content by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy(),
         label = "navContent"
     )
-    // نبضة خفيفة على الأيقونة عند الاختيار بدل التبديل المفاجئ.
-    val iconScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (selected) 1.12f else 1f,
-        animationSpec = com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy(),
-        label = "navIconScale"
-    )
-
-    Row(
+    Column(
         modifier = Modifier
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .background(background, CircleShape)
-            // العرض يتوسّع/يتقلّص بسلاسة عند ظهور/اختفاء التسمية بدل القفز
-            // المباشر بين حالتي "أيقونة فقط" و"أيقونة + نص"، بنفس النابض
-            // الموحّد أعلاه كي يتزامن مع تغيّر اللون والحجم تماماً.
-            .animateContentSize(animationSpec = com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy())
-            .padding(horizontal = if (selected) 16.dp else 13.dp, vertical = 11.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .size(width, height)
+            .clip(RoundedCornerShape(26.dp))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            item.icon,
-            contentDescription = item.label,
-            tint = content,
-            modifier = Modifier
-                .size(22.dp)
-                .scale(iconScale)
+        Icon(item.icon, contentDescription = item.label, tint = content, modifier = Modifier.size(22.dp))
+        Text(
+            item.label,
+            color = content,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
-        androidx.compose.animation.AnimatedVisibility(
-            visible = selected,
-            enter = androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy()) +
-                androidx.compose.animation.expandHorizontally(com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy()),
-            exit = androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy()) +
-                androidx.compose.animation.shrinkHorizontally(com.salman.herbalencyclopedia.ui.theme.AppMotion.snappy())
-        ) {
-            Text(item.label, color = content, fontWeight = FontWeight.SemiBold)
-        }
     }
 }
 

@@ -407,6 +407,7 @@ fun SemoAssistantScreen(
                 }
             }
 
+            val herbById = remember(herbs) { herbs.associateBy { it.id } }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (messages.isEmpty() && !isThinking) {
                     WelcomeState(
@@ -428,7 +429,8 @@ fun SemoAssistantScreen(
                                 onRate = { helpful -> rateMessage(message.id, helpful) },
                                 onExpand = { expandMessage(message.id) },
                                 onOpenHerb = onOpenHerb,
-                                onSuggestion = { name -> sendMessage(followQuestionFor(message.sourceQuestion, name)) }
+                                onSuggestion = { name -> sendMessage(followQuestionFor(message.sourceQuestion, name)) },
+                                herbById = herbById
                             )
                         }
                         if (isThinking) {
@@ -470,6 +472,9 @@ fun SemoAssistantScreen(
                 }
             }
 
+            if (!isThinking && inputText.isBlank()) {
+                QuickQuestionRow(onPick = { sendMessage(it) })
+            }
             SemoInputBar(
                 value = inputText,
                 onValueChange = { inputText = it },
@@ -639,7 +644,8 @@ private fun ChatBubble(
     onRate: (Boolean) -> Unit = {},
     onExpand: () -> Unit = {},
     onOpenHerb: (String) -> Unit = {},
-    onSuggestion: (String) -> Unit = {}
+    onSuggestion: (String) -> Unit = {},
+    herbById: Map<String, Herb> = emptyMap()
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
@@ -664,11 +670,11 @@ private fun ChatBubble(
             withStyle(SpanStyle(color = primary.copy(alpha = caretAlpha))) { append(" ▍") }
         }
     }
-    val bubbleShape = RoundedCornerShape(
-        topStart = 18.dp, topEnd = 18.dp,
-        bottomStart = if (message.isUser) 18.dp else 4.dp,
-        bottomEnd = if (message.isUser) 4.dp else 18.dp
-    )
+    val bubbleShape = if (message.isUser) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
+    } else {
+        RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomEnd = 26.dp, bottomStart = 6.dp)
+    }
 
     Column(
         modifier.bubbleEntrance(message.id, message.isUser).fillMaxWidth(),
@@ -695,7 +701,7 @@ private fun ChatBubble(
             } else {
                 Surface(
                     shape = bubbleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                    color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.tertiaryContainer, 0.45f).copy(alpha = 0.95f),
                     border = BorderStroke(
                         1.dp,
                         Brush.linearGradient(listOf(primary.copy(alpha = 0.5f), Color.Transparent, tertiary.copy(alpha = 0.3f)))
@@ -816,9 +822,11 @@ private fun ChatBubble(
                         ) {
                             items(message.sources) { source ->
                                 val sectionLabel = tr(SemoReplyPolicy.sourceLabel(source.field))
-                                AssistChip(
-                                    onClick = { onOpenHerb(source.herbId) },
-                                    label = { Text(source.herbName + " · " + sectionLabel, style = MaterialTheme.typography.labelSmall) }
+                                MiniHerbCard(
+                                    name = source.herbName,
+                                    section = sectionLabel,
+                                    imageUrl = herbById[source.herbId]?.imageUrl,
+                                    onClick = { onOpenHerb(source.herbId) }
                                 )
                             }
                         }
@@ -890,5 +898,54 @@ private fun buildChatShareText(messages: List<ChatMessage>): String = buildStrin
     messages.filterNot { it.isPlaceholder }.forEach { m ->
         appendLine(if (m.isUser) "أنت: ${m.text}" else "سيمو: ${m.text}")
         appendLine()
+    }
+}
+
+
+private val quickQuestions = listOf(
+    "ما الأعشاب المهدئة؟",
+    "أعشاب مفيدة للمعدة",
+    "أعشاب آمنة للأطفال؟",
+    "أعشاب تقوّي المناعة",
+    "ما فوائد النعناع؟"
+)
+
+@Composable
+private fun QuickQuestionRow(onPick: (String) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(bottom = 6.dp)
+    ) {
+        items(quickQuestions) { q ->
+            AssistChip(
+                onClick = { onPick(q) },
+                label = { Text(tr(q), style = MaterialTheme.typography.labelMedium) },
+                shape = RoundedCornerShape(50)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MiniHerbCard(name: String, section: String, imageUrl: String?, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    ) {
+        Row(
+            Modifier.padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            com.salman.herbalencyclopedia.ui.components.HerbThumbnail(imageUrl = imageUrl, size = 40.dp)
+            Column(Modifier.padding(end = 8.dp)) {
+                Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(section, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
     }
 }

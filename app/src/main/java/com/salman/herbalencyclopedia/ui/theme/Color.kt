@@ -26,8 +26,22 @@ enum class ThemePalette(
     val tertiary40: Color,
     val tertiary80: Color
 ) {
+    HERBAL(
+        label = "عشبي (افتراضي)",
+        swatch = Color(0xFF5B7A2B),
+        light40 = Color(0xFF5B7A2B), light80 = Color(0xFFC5D99A),
+        secondary40 = Color(0xFFB5593C), secondary80 = Color(0xFFEBB9A5),
+        tertiary40 = Color(0xFFB8892B), tertiary80 = Color(0xFFE9CE8A)
+    ),
+    PAPER(
+        label = "ورقي (سيبيا)",
+        swatch = Color(0xFF8A6A3B),
+        light40 = Color(0xFF8A6A3B), light80 = Color(0xFFE6CFA6),
+        secondary40 = Color(0xFF7A5C45), secondary80 = Color(0xFFD9BFA9),
+        tertiary40 = Color(0xFF5B7A2B), tertiary80 = Color(0xFFC5D99A)
+    ),
     LEAF(
-        label = "أخضر (افتراضي)",
+        label = "أخضر",
         swatch = LeafGreen40,
         light40 = LeafGreen40, light80 = LeafGreen80,
         secondary40 = LeafGreenGrey40, secondary80 = LeafGreenGrey80,
@@ -113,6 +127,6 @@ enum class ThemePalette(
     );
 
     companion object {
-        fun fromId(id: String?): ThemePalette = entries.find { it.name == id } ?: LEAF
+        fun fromId(id: String?): ThemePalette = entries.find { it.name == id } ?: HERBAL
     }
 }

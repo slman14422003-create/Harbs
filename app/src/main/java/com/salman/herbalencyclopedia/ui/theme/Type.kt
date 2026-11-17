@@ -3,6 +3,7 @@ package com.salman.herbalencyclopedia.ui.theme
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.googlefonts.Font
 import androidx.compose.ui.text.googlefonts.GoogleFont
@@ -22,28 +23,45 @@ private val googleFontProvider = GoogleFont.Provider(
     certificates = R.array.com_google_android_gms_fonts_certs
 )
 
-private val tajawal = GoogleFont("Tajawal")
+private val plexArabic = GoogleFont("IBM Plex Sans Arabic")
+private val amiri = GoogleFont("Amiri")
 
-/**
- * FontFamily كاملة بكل الأوزان المستخدمة بالتطبيق. إن فشل التحميل (بلا
- * إنترنت أو تعذّر التحقق من الموفّر) يتراجع Compose تلقائياً لخط النظام
- * الافتراضي بلا أي كسر بصري.
- */
-val TajawalFontFamily = FontFamily(
-    Font(googleFont = tajawal, fontProvider = googleFontProvider, weight = FontWeight.Normal),
-    Font(googleFont = tajawal, fontProvider = googleFontProvider, weight = FontWeight.Medium),
-    Font(googleFont = tajawal, fontProvider = googleFontProvider, weight = FontWeight.SemiBold),
-    Font(googleFont = tajawal, fontProvider = googleFontProvider, weight = FontWeight.Bold)
+/** خط النص الأساسي: IBM Plex Sans Arabic (يتراجع تلقائياً لخط النظام إن تعذّر التحميل). */
+val BodyFontFamily = FontFamily(
+    Font(googleFont = plexArabic, fontProvider = googleFontProvider, weight = FontWeight.Normal),
+    Font(googleFont = plexArabic, fontProvider = googleFontProvider, weight = FontWeight.Medium),
+    Font(googleFont = plexArabic, fontProvider = googleFontProvider, weight = FontWeight.SemiBold),
+    Font(googleFont = plexArabic, fontProvider = googleFontProvider, weight = FontWeight.Bold)
 )
 
+/** الخط الخطّي (Amiri) للعناوين وأسماء الأعشاب فقط. */
+val DisplayFontFamily = FontFamily(
+    Font(googleFont = amiri, fontProvider = googleFontProvider, weight = FontWeight.Normal),
+    Font(googleFont = amiri, fontProvider = googleFontProvider, weight = FontWeight.Bold)
+)
+
+@Deprecated("use BodyFontFamily")
+val TajawalFontFamily = BodyFontFamily
+
+/** اسم العشبة: كبير وعريض بخط Amiri. */
+val HerbNameStyle = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 36.sp)
+
+/** الاسم العلمي: أصغر، مائل، بلون خافت (يُلوَّن عند الاستخدام). */
+val ScientificNameStyle = TextStyle(fontFamily = BodyFontFamily, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp)
+
 val HerbalTypography = Typography(
-    headlineLarge = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 38.sp),
-    headlineMedium = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 32.sp),
-    titleLarge = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 28.sp),
-    titleMedium = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp),
-    bodyLarge = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 22.sp),
-    labelLarge = TextStyle(fontFamily = TajawalFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
+    headlineLarge = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 42.sp),
+    headlineMedium = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 36.sp),
+    headlineSmall = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 32.sp),
+    titleLarge = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 28.sp),
+    titleMedium = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp),
+    titleSmall = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
+    bodyLarge = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 26.sp),
+    bodyMedium = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 22.sp),
+    bodySmall = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp)
 )
 
 
@@ -58,5 +76,5 @@ val FontScaleFactors = listOf(1f, 1.12f, 1.24f, 1.38f, 1.55f)
 fun Typography.scaled(level: Int): Typography {
     val factor = FontScaleFactors[level.coerceIn(0, FontScaleFactors.lastIndex)]
     fun TextStyle.s() = copy(fontSize = fontSize * factor, lineHeight = lineHeight * factor)
-    return copy(headlineLarge=headlineLarge.s(), headlineMedium=headlineMedium.s(), titleLarge=titleLarge.s(), titleMedium=titleMedium.s(), bodyLarge=bodyLarge.s(), bodyMedium=bodyMedium.s(), labelLarge=labelLarge.s())
+    return copy(headlineLarge=headlineLarge.s(), headlineMedium=headlineMedium.s(), headlineSmall=headlineSmall.s(), titleLarge=titleLarge.s(), titleMedium=titleMedium.s(), titleSmall=titleSmall.s(), bodyLarge=bodyLarge.s(), bodyMedium=bodyMedium.s(), bodySmall=bodySmall.s(), labelLarge=labelLarge.s(), labelMedium=labelMedium.s(), labelSmall=labelSmall.s())
 }

@@ -41,7 +41,11 @@ data class Herb @JvmOverloads constructor(
 
     @get:PropertyName("image_url")
     @set:PropertyName("image_url")
-    var imageUrl: String? = null
+    var imageUrl: String? = null,
+
+    @get:PropertyName("scientific_name")
+    @set:PropertyName("scientific_name")
+    var scientificName: String = ""
 ) {
     // Empty constructor already covered by default values (needed by Firestore).
 }

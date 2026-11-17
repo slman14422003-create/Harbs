@@ -59,6 +59,8 @@ class PreferencesRepository(private val context: Context) {
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val FONT_SCALE = intPreferencesKey("font_scale")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val RECENT_HERBS = stringPreferencesKey("recent_herbs")
+        val HERBS_TAB = androidx.datastore.preferences.core.intPreferencesKey("herbs_tab")
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
         val TERMS_ACCEPTED = booleanPreferencesKey("terms_accepted")
         // لغة واجهة التطبيق (ar/en) — راجع AppLanguage وSettingsScreen وميزة
@@ -116,6 +118,25 @@ class PreferencesRepository(private val context: Context) {
     /** هل شاهد المستخدم شاشة ترحيب/شروط استخدام سيمو من قبل؟ انظر [Keys.SEMO_INTRO_SEEN]. */
     val semoIntroSeen: Flow<Boolean> = prefFlow {
         it[Keys.SEMO_INTRO_SEEN] ?: false
+    }
+
+    /** آخر الأعشاب المعروضة (الأحدث أولاً، حتى 12). */
+    val recentHerbIds: Flow<List<String>> = prefFlow {
+        (it[Keys.RECENT_HERBS] ?: "").split(',').filter { id -> id.isNotBlank() }
+    }
+
+    suspend fun addRecentHerb(id: String) {
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.RECENT_HERBS] ?: "").split(',').filter { it.isNotBlank() && it != id }
+            prefs[Keys.RECENT_HERBS] = (listOf(id) + current).take(12).joinToString(",")
+        }
+    }
+
+    /** آخر تبويب مختار بشاشة الأعشاب: 0 = التصنيفات، 1 = الكل (الافتراضي). */
+    val herbsTab: Flow<Int> = prefFlow { it[Keys.HERBS_TAB] ?: 1 }
+
+    suspend fun setHerbsTab(tab: Int) {
+        context.dataStore.edit { it[Keys.HERBS_TAB] = tab.coerceIn(0, 1) }
     }
 
     val darkMode: Flow<Boolean?> = prefFlow {
@@ -406,6 +427,7 @@ class PreferencesRepository(private val context: Context) {
                     .put("usage", herb.usage)
                     .put("notes", herb.notes)
                     .put("image_url", herb.imageUrl)
+                    .put("scientific_name", herb.scientificName)
             )
         }
         return array
@@ -423,7 +445,8 @@ class PreferencesRepository(private val context: Context) {
                 harms = o.optString("harms"),
                 usage = o.optString("usage"),
                 notes = o.optString("notes"),
-                imageUrl = o.optString("image_url").ifBlank { null }
+                imageUrl = o.optString("image_url").ifBlank { null },
+                scientificName = o.optString("scientific_name")
             )
         }
     }

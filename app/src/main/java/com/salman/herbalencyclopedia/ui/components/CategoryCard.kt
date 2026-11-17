@@ -41,7 +41,7 @@ private val categoryPalette = listOf(
     Color(0xFF8D6E1F), Color(0xFF00838F)
 )
 
-private fun iconFor(category: Category): ImageVector {
+internal fun categoryIcon(category: Category): ImageVector {
     val key = (category.icon ?: category.name)
     val n = category.name
     return when {
@@ -89,7 +89,7 @@ fun CategoryCard(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val accent = colorFor(category)
+    val accent = categoryAccent(category)
     val interactionSource = remember { MutableInteractionSource() }
     val pressScale by rememberPressScale(interactionSource, pressedScale = 0.97f)
 
@@ -136,7 +136,7 @@ fun CategoryCard(
                     .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(iconFor(category), contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                Icon(categoryIcon(category), contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(
