@@ -56,3 +56,8 @@
 - Containers use .padding(padding).consumeWindowInsets(padding).imePadding(). Applied in AdminEditHerbScreen, AdminEditBlendScreen, AdminToolsScreen list, category dialog.
 - Use AdminTextField for any new long text field in admin screens.
 
+
+## build-fix-unresolved-refs
+- Error 1: AdminListScreen.kt (full) line 135 "Unresolved reference 'h'": the second .filter used h.name but only the first filter declares h. Fix: use it.name.
+- Error 2: SemoAssistantScreen.kt line 77 "Unresolved reference 'hasActiveInternetConnection'": stale import left from the removed OnlineAssistant. Fix: import deleted, it was never called.
+- Check: after removing a feature (see offline-only-semo), grep for leftover imports of its symbols; in chained sequence filters, each lambda needs its own parameter name or it.

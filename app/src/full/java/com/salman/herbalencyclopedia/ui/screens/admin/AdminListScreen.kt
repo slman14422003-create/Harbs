@@ -132,7 +132,7 @@ fun AdminListScreen(
                     else -> h.categoryId == filter
                 }
             }
-            .filter { q.isEmpty() || h.name.contains(q, ignoreCase = true) }
+            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
             .sortedBy { it.name.trim() }
             .toList()
     }

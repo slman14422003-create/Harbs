@@ -74,7 +74,6 @@ import com.salman.herbalencyclopedia.data.search.NameSuggester
 import com.salman.herbalencyclopedia.data.search.SearchTuning
 import com.salman.herbalencyclopedia.data.search.SourceRef
 import com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode
-import com.salman.herbalencyclopedia.data.ai.hasActiveInternetConnection
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Herb
 import com.salman.herbalencyclopedia.data.model.WebHerb
