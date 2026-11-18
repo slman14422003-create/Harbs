@@ -36,6 +36,12 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.Favorite
+import com.salman.herbalencyclopedia.ui.theme.staggeredEntrance
 import androidx.compose.material3.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -81,14 +87,12 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import com.salman.herbalencyclopedia.BuildConfig
 
-// خُمس مراحل بدل ثلاث سابقاً (انظر FontScaleFactors في Type.kt)، بحد
-// أقصى أوضح لمن يحتاج تكبيراً حقيقياً بدل الاكتفاء بفارق طفيف.
 private val fontScaleLabels = listOf("عادي", "متوسط", "كبير", "أكبر", "الأكبر")
 private val fontScaleSizes = listOf(14.sp, 16.sp, 18.sp, 20.sp, 23.sp)
 
-/** طابع داخلي (غير مترجَم عمداً — تقني/محايد) لآخر جولة تحسينات هندسة واجهة
- *  ملحوظة: يظهر خافتاً جداً تحت رقم إصدار التطبيق في شاشة الإعدادات. */
 private const val UI_ENGINEERING_BUILD_TAG = "UI engineering pass • 2026-09"
+
+private enum class SettingsSheet { THEME, PALETTE, FONT, LANGUAGE, PERFORMANCE, GLASS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,23 +125,19 @@ fun SettingsScreen(
     onCheckForUpdate: (android.content.Context) -> Unit,
     onDownloadUpdate: (android.content.Context, AppUpdateInfo) -> Unit,
     onInstallUpdate: (android.content.Context) -> Unit,
-    onCancelDownload: (android.content.Context) -> Unit = {}
+    onCancelDownload: (android.content.Context) -> Unit = {},
+    onFavoritesClick: () -> Unit = {},
+    onSemoClick: () -> Unit = {},
+    onClearFavorites: () -> Unit = {},
+    glassLevel: Int = 3,
+    onGlassLevelChange: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
     val currentVersionName = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
             .getOrNull() ?: "—"
     }
-    // إصلاح مهم: كانت onAppLanguageChange تُستدعى هنا كدالة "أطلق ولا تنتظر"
-    // (تبدأ كتابة DataStore في الخلفية ثم تعود فوراً)، بينما كان recreate()
-    // يُستدعى مباشرة بعدها بلا انتظار — أي أن إعادة إنشاء النشاط (وبالتالي
-    // قراءة اللغة المحفوظة في attachBaseContext) كانت غالباً تسبق اكتمال
-    // الكتابة الفعلية على القرص. هذا بالضبط ما كان يسبب الحاجة للضغط عدة
-    // مرات (أحياناً تكتمل الكتابة قبل إعادة الإنشاء بالصدفة، وأحياناً لا)،
-    // وأحياناً "تعليق" ملحوظ للواجهة أثناء إعادة الإنشاء والترجمة معاً.
-    // الحل: onAppLanguageChange أصبحت الآن دالة suspend حقيقية (راجع
-    // HerbalNavGraph)، فننتظرها بالكامل هنا (عبر rememberCoroutineScope)
-    // قبل استدعاء recreate()، فيُضمَن أن اللغة محفوظة فعلياً قبل أي إعادة إنشاء.
     val scope = rememberCoroutineScope()
     var isChangingLanguage by remember { mutableStateOf(false) }
     val handleLanguageChange: (AppLanguage) -> Unit = { language ->
@@ -152,10 +152,35 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         if (updateState == UpdateCheckState.Idle) onCheckForUpdate(context)
     }
+    var query by remember { mutableStateOf("") }
+    var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val q = query.trim()
+    fun show(vararg texts: String) = q.isEmpty() || texts.any { it.contains(q, ignoreCase = true) }
+
+    val tTheme = tr("وضع العرض")
+    val tAccent = tr("ألوان ديناميكية")
+    val tFont = tr("حجم النص")
+    val tLang = tr("لغة التطبيق")
+    val tGlass = tr("مستوى الزجاج")
+    val glassLabels = listOf(tr("بلا"), tr("خفيف"), tr("متوسط"), tr("عالٍ"), tr("أقصى"))
+    val tPerf = tr("وضع الأداء")
+    val tFav = tr("المفضلة")
+    val tSimo = tr("سيمو")
+    val tPrivacy = tr("سياسة الخصوصية")
+    val tTerms = tr("الشروط والأحكام")
+    val tHelp = tr("المساعدة")
+    val tSupport = tr("الدعم الفني")
+    val tVersion = tr("تحديث التطبيق")
+    val tClear = tr("مسح المفضلة")
+    val tAppearance = tr("المظهر")
+    val tContent = tr("المحتوى")
+    val tPrivacyGroup = tr("الخصوصية والأمان")
+    val tAbout = tr("حول")
+    val themeValue = when (darkMode) { null -> tr("يتبع النظام"); true -> tr("داكن"); false -> tr("فاتح") }
+
     Scaffold(
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        // انظر التعليق بنفس المكان في HomeScreen: هذه شاشة جذر أيضاً، وترك
-        // الحافة السفلية الافتراضية هنا يُضاعف الفراغ فوق الشريط العائم.
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             GlassTopBar(
@@ -172,176 +197,308 @@ fun SettingsScreen(
             windowInfo = com.salman.herbalencyclopedia.ui.util.rememberWindowSizeInfo(),
             modifier = Modifier.padding(padding)
         ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp, top = 16.dp, end = 16.dp,
-                bottom = 16.dp + LocalBottomBarInset.current
-            ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            item {
-                SettingsSection(title = tr("المظهر")) {
-                    ThemeModeSelector(darkMode = darkMode, onDarkModeChange = onDarkModeChange)
-                    // زر "ألوان ديناميكية" (Material You) كان يظهر دوماً حتى على
-                    // أجهزة أقدم من أندرويد 12 (API 31) لا تدعم هذه الميزة على
-                    // مستوى النظام إطلاقاً — Theme.kt نفسه يتحقق من هذا الشرط
-                    // قبل تطبيق الألوان فعلياً (راجع HerbalEncyclopediaTheme)،
-                    // فتفعيل المستخدم للمفتاح على تلك الأجهزة لا يُغيّر شيئاً
-                    // مرئياً إطلاقاً — مفتاح يبدو معطوباً/بلا أثر بدل أن يكون
-                    // مخفياً بذكاء عن الأجهزة التي لا تعنيها الميزة أصلاً.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        SettingsDivider()
-                        SwitchRow(
-                            icon = Icons.Filled.Palette,
-                            iconTint = Color(0xFF7C4DFF),
-                            title = tr("ألوان ديناميكية"),
-                            subtitle = tr("استخدام ألوان الخلفية (Material You)"),
-                            checked = dynamicColor,
-                            onCheckedChange = onDynamicColorChange
-                        )
-                    }
-                    SettingsDivider()
-                    // على الأجهزة غير الداعمة (أقل من أندرويد 12)، المفتاح
-                    // مخفي أعلاه فلا يستطيع المستخدم أصلاً تغيير dynamicColor
-                    // من الواجهة — لكن لو وصلت قيمة true محفوظة من مصدر آخر
-                    // (نسخة احتياطية من جهاز يدعمها مثلاً)، هذا الشرط يمنع أن
-                    // تبقى لوحة الألوان اليدوية معطّلة بلا أي طريقة لإعادة
-                    // تفعيلها على هذا الجهاز تحديداً.
-                    val dynamicColorEffective = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    PaletteRow(
-                        enabled = !dynamicColorEffective,
-                        selected = themePalette,
-                        onSelect = onThemePaletteChange
-                    )
-                    SettingsDivider()
-                    FontScaleRow(fontScale = fontScale, onFontScaleChange = onFontScaleChange)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + LocalBottomBarInset.current),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "header") {
+                    SettingsHeaderCard(currentVersionName, Modifier.staggeredEntrance(0))
                 }
-            }
-
-            item {
-                SettingsSection(title = tr("اللغة")) {
-                    LanguageSelector(selected = appLanguage, isChanging = isChangingLanguage, onSelect = handleLanguageChange)
-                }
-            }
-
-            item {
-                SettingsSection(title = tr("الأداء")) {
-                    PerformanceModeSelector(
-                        selected = performanceMode,
-                        onSelect = onPerformanceModeChange
+                item(key = "search") {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Filled.Search, null, tint = colors.accent) },
+                        placeholder = { Text(tr("ابحث في الإعدادات")) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.cardLow,
+                            unfocusedContainerColor = colors.cardLow,
+                            unfocusedBorderColor = colors.cardBorder,
+                            focusedBorderColor = colors.accent.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier.fillMaxWidth().staggeredEntrance(1)
                     )
                 }
-            }
-
-            item {
-                SettingsSection(title = tr("التحديثات")) {
-                    UpdateRow(
-                        currentVersionName = currentVersionName,
-                        updateState = updateState,
-                        downloadState = downloadState,
-                        onCheckForUpdate = { onCheckForUpdate(context) },
-                        onDownloadUpdate = { info -> onDownloadUpdate(context, info) },
-                        onInstallUpdate = { onInstallUpdate(context) },
-                        onCancelDownload = { onCancelDownload(context) }
-                    )
-                }
-            }
-
-            item {
-                SettingsSection(title = tr("الحساب")) {
-                    ActionRow(
-                        icon = Icons.AutoMirrored.Filled.HelpOutline,
-                        iconTint = Color(0xFF2E7D32),
-                        title = tr("المساعدة"),
-                        subtitle = tr("الأسئلة الشائعة وطريقة الاستخدام"),
-                        onClick = onHelpClick
-                    )
-                    SettingsDivider()
-                    ActionRow(
-                        icon = Icons.Filled.SupportAgent,
-                        iconTint = Color(0xFF25D366),
-                        title = tr("الدعم الفني"),
-                        subtitle = tr("تواصل مباشر معنا عبر واتساب"),
-                        onClick = onSupportClick
-                    )
-                    SettingsDivider()
-                    ActionRow(
-                        icon = Icons.Filled.PrivacyTip,
-                        iconTint = Color(0xFF6A1B9A),
-                        title = tr("سياسة الخصوصية"),
-                        subtitle = tr("كيف نتعامل مع بياناتك، وإخلاء المسؤولية الطبية"),
-                        onClick = onPrivacyPolicyClick
-                    )
-                    SettingsDivider()
-                    ActionRow(
-                        icon = Icons.Filled.Gavel,
-                        iconTint = Color(0xFF8D6E63),
-                        title = tr("الشروط والأحكام"),
-                        subtitle = tr("شروط استخدام التطبيق ومحتوى الموسوعة"),
-                        onClick = onTermsClick
-                    )
-                    // نسخة "public" (BuildConfig.HAS_ADMIN == false): لا تسجيل دخول
-                    // ولا أي زر إداري إطلاقاً — راجع flavorDimensions/productFlavors
-                    // في app/build.gradle.kts وملفات app/src/public/... للتفاصيل.
-                    if (BuildConfig.HAS_ADMIN) {
-                        if (isAdmin) {
-                            SettingsDivider()
-                            ActionRow(
-                                icon = Icons.Filled.AdminPanelSettings,
-                                iconTint = Color(0xFF1565C0),
-                                title = tr("أدوات الإدارة"),
-                                subtitle = tr("إدارة الأعشاب والتصنيفات والبيانات"),
-                                onClick = onAdminToolsClick
-                            )
-                            SettingsDivider()
-                            ActionRow(
-                                icon = Icons.Filled.Inbox,
-                                iconTint = Color(0xFF00838F),
-                                title = tr("ملاحظات المستخدمين"),
-                                subtitle = tr("الأخطاء والملاحظات المرسلة من المستخدمين"),
-                                onClick = onAdminFeedbackClick
-                            )
+                if (show(tTheme, tAccent, tFont, tLang, tPerf, tGlass, tAppearance)) {
+                    item(key = "appearance") {
+                        SettingsGroup(tAppearance, Modifier.staggeredEntrance(2)) {
+                            val rows = buildList<@Composable () -> Unit> {
+                                if (show(tTheme)) add { SettingsRow(Icons.Filled.Brightness6, Color(0xFF7C4DFF), tTheme, null, themeValue) { sheet = SettingsSheet.THEME } }
+                                if (show(tAccent)) add { SettingsRow(Icons.Filled.Palette, Color(0xFFEC407A), tr("لون التمييز"), null, themePalette.label) { sheet = SettingsSheet.PALETTE } }
+                                if (show(tFont)) add { SettingsRow(Icons.Filled.FormatSize, Color(0xFF00838F), tFont, null, tr(fontScaleLabels[fontScale])) { sheet = SettingsSheet.FONT } }
+                                if (show(tLang)) add { SettingsRow(Icons.Filled.Translate, Color(0xFF1E88E5), tLang, null, appLanguage.nativeName) { sheet = SettingsSheet.LANGUAGE } }
+                                if (show(tGlass)) add { SettingsRow(Icons.Filled.BlurOn, Color(0xFF5E7CE2), tGlass, null, glassLabels[glassLevel.coerceIn(0, 4)]) { sheet = SettingsSheet.GLASS } }
+                                if (show(tPerf)) add { SettingsRow(Icons.Filled.Speed, Color(0xFF00897B), tPerf, null, tr(performanceMode.label)) { sheet = SettingsSheet.PERFORMANCE } }
+                            }
+                            rows.forEachIndexed { i, row ->
+                                if (i > 0) SettingsDivider()
+                                row()
+                            }
                         }
-                        SettingsDivider()
-                        if (isLoggedIn) {
-                            ActionRow(
-                                icon = Icons.AutoMirrored.Filled.Logout,
-                                iconTint = Color(0xFFC62828),
-                                title = tr("تسجيل الخروج"),
-                                subtitle = tr("إنهاء الجلسة الحالية"),
-                                onClick = onLogoutClick
-                            )
-                        } else {
-                            ActionRow(
-                                icon = Icons.Filled.Login,
-                                iconTint = Color(0xFF00695C),
-                                title = tr("تسجيل الدخول"),
-                                subtitle = tr("لإدارة المحتوى وحفظ التفضيلات"),
-                                onClick = onLoginClick
+                    }
+                }
+                if (show(tFav, tSimo, tContent)) {
+                    item(key = "content") {
+                        SettingsGroup(tContent, Modifier.staggeredEntrance(3)) {
+                            if (show(tFav)) SettingsRow(Icons.Filled.Favorite, Color(0xFFE53935), tFav, null, null, onFavoritesClick)
+                            if (show(tFav) && show(tSimo)) SettingsDivider()
+                            if (show(tSimo)) SettingsRow(Icons.Filled.AutoAwesome, Color(0xFF5C6BC0), tSimo, tr("المساعد الذكي للأعشاب"), null, onSemoClick)
+                        }
+                    }
+                }
+                if (show(tPrivacy, tTerms, tPrivacyGroup)) {
+                    item(key = "privacy") {
+                        SettingsGroup(tPrivacyGroup, Modifier.staggeredEntrance(4)) {
+                            if (show(tPrivacy)) SettingsRow(Icons.Filled.PrivacyTip, Color(0xFF6A1B9A), tPrivacy, null, null, onPrivacyPolicyClick)
+                            if (show(tPrivacy) && show(tTerms)) SettingsDivider()
+                            if (show(tTerms)) SettingsRow(Icons.Filled.Gavel, Color(0xFF8D6E63), tTerms, null, null, onTermsClick)
+                        }
+                    }
+                }
+                if (show(tHelp, tSupport, tVersion, tAbout)) {
+                    item(key = "about") {
+                        SettingsGroup(tAbout, Modifier.staggeredEntrance(5)) {
+                            if (show(tHelp)) SettingsRow(Icons.AutoMirrored.Filled.HelpOutline, Color(0xFF2E7D32), tHelp, null, null, onHelpClick)
+                            if (show(tHelp) && show(tSupport)) SettingsDivider()
+                            if (show(tSupport)) SettingsRow(Icons.Filled.SupportAgent, Color(0xFF25D366), tSupport, null, null, onSupportClick)
+                            if (BuildConfig.HAS_ADMIN) {
+                                if (isAdmin) {
+                                    SettingsDivider()
+                                    SettingsRow(Icons.Filled.AdminPanelSettings, Color(0xFF1565C0), tr("أدوات الإدارة"), null, null, onAdminToolsClick)
+                                    SettingsDivider()
+                                    SettingsRow(Icons.Filled.Inbox, Color(0xFF00838F), tr("ملاحظات المستخدمين"), null, null, onAdminFeedbackClick)
+                                }
+                                SettingsDivider()
+                                if (isLoggedIn) {
+                                    SettingsRow(Icons.AutoMirrored.Filled.Logout, Color(0xFFC62828), tr("تسجيل الخروج"), null, null, onLogoutClick)
+                                } else {
+                                    SettingsRow(Icons.Filled.Login, Color(0xFF00695C), tr("تسجيل الدخول"), null, null, onLoginClick)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (show(tVersion)) {
+                    item(key = "update") {
+                        SettingsGroup(tVersion, Modifier.staggeredEntrance(6)) {
+                            UpdateRow(
+                                currentVersionName = currentVersionName,
+                                updateState = updateState,
+                                downloadState = downloadState,
+                                onCheckForUpdate = { onCheckForUpdate(context) },
+                                onDownloadUpdate = { info -> onDownloadUpdate(context, info) },
+                                onInstallUpdate = { onInstallUpdate(context) },
+                                onCancelDownload = { onCancelDownload(context) }
                             )
                         }
                     }
                 }
-            }
-
-            item {
-                Text(
-                    tr("موسوعة الأعشاب الطبية"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
-                Text(
-                    tr("© جميع الحقوق محفوظة — تطوير المعالج الفيزيائي سلمان"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
+                if (show(tClear)) {
+                    item(key = "danger") {
+                        SettingsGroup(null, Modifier.staggeredEntrance(7)) {
+                            SettingsRow(
+                                icon = Icons.Filled.DeleteSweep,
+                                tint = colors.danger,
+                                title = tClear,
+                                subtitle = null,
+                                value = null,
+                                danger = true,
+                                onClick = { confirmClear = true }
+                            )
+                        }
+                    }
+                }
+                item(key = "footer") {
+                    Text(
+                        tr("© جميع الحقوق محفوظة — تطوير المعالج الفيزيائي سلمان"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
             }
         }
+    }
+
+    sheet?.let { current ->
+        ModalBottomSheet(
+            onDismissRequest = { sheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.cardHigh
+        ) {
+            Column(Modifier.padding(bottom = 24.dp)) {
+                when (current) {
+                    SettingsSheet.THEME -> ThemeModeSelector(darkMode = darkMode, onDarkModeChange = onDarkModeChange)
+                    SettingsSheet.PALETTE -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            SwitchRow(
+                                icon = Icons.Filled.Palette,
+                                iconTint = Color(0xFF7C4DFF),
+                                title = tAccent,
+                                subtitle = tr("استخدام ألوان الخلفية (Material You)"),
+                                checked = dynamicColor,
+                                onCheckedChange = onDynamicColorChange
+                            )
+                            SettingsDivider()
+                        }
+                        val dynamicEffective = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        PaletteRow(enabled = !dynamicEffective, selected = themePalette, onSelect = onThemePaletteChange)
+                    }
+                    SettingsSheet.FONT -> FontScaleRow(fontScale = fontScale, onFontScaleChange = onFontScaleChange)
+                    SettingsSheet.LANGUAGE -> LanguageSelector(selected = appLanguage, isChanging = isChangingLanguage, onSelect = handleLanguageChange)
+                    SettingsSheet.PERFORMANCE -> PerformanceModeSelector(selected = performanceMode, onSelect = onPerformanceModeChange)
+                    SettingsSheet.GLASS -> GlassLevelPicker(
+                        level = glassLevel.coerceIn(0, 4),
+                        labels = glassLabels,
+                        title = tGlass,
+                        onLevelChange = onGlassLevelChange
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = colors.cardHigh,
+            title = { Text(tClear) },
+            text = { Text(tr("سيتم حذف كل الأعشاب المحفوظة في المفضلة. لا يمكن التراجع عن هذا الإجراء.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClearFavorites()
+                }) { Text(tr("حذف"), color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(tr("إلغاء")) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun GlassLevelPicker(level: Int, labels: List<String>, title: String, onLevelChange: (Int) -> Unit) {
+    val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(labels[level], color = colors.accent, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = level.toFloat(),
+            onValueChange = { onLevelChange(it.roundToInt().coerceIn(0, 4)) },
+            valueRange = 0f..4f,
+            steps = 3
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            labels.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(96.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Brush.linearGradient(listOf(colors.accent, colors.simoStart, colors.simoEnd)))
+        ) {
+            com.salman.herbalencyclopedia.ui.components.GlassSurface(
+                Modifier.align(Alignment.Center).fillMaxWidth(0.7f).height(56.dp),
+                RoundedCornerShape(16.dp),
+                elevated = true
+            ) {
+                Text(title, Modifier.align(Alignment.Center), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeaderCard(version: String, modifier: Modifier = Modifier) {
+    val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
+    com.salman.herbalencyclopedia.ui.components.GlassSurface(modifier.fillMaxWidth(), RoundedCornerShape(28.dp), elevated = true) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(colors.accent, colors.accentSoft.copy(alpha = 0.7f)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(30.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(tr("موسوعة الأعشاب الطبية"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("v$version", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
+    Column(modifier) {
+        if (title != null) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.cardLow.copy(alpha = 0.94f))
+                .border(BorderStroke(1.dp, colors.cardBorder), RoundedCornerShape(20.dp)),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String?,
+    value: String?,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = if (danger) 0.14f else 0.9f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = if (danger) tint else Color.White, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = if (danger) colors.danger else MaterialTheme.colorScheme.onSurface)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (value != null) {
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+        }
+        if (!danger) {
+            Icon(Icons.Filled.ChevronLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
         }
     }
 }
@@ -437,9 +594,7 @@ private fun LanguageSelector(selected: AppLanguage, isChanging: Boolean, onSelec
             Column {
                 Text(tr("لغة التطبيق"), fontWeight = FontWeight.SemiBold)
                 Text(
-                    // توضيح صريح لسبب طلب المستخدم — "الزر مو واضح إنه يترجم
-                    // عبر جوجل": هذا النص يذكر ذلك حرفياً بدل الاكتفاء باسم
-                    // اللغة الحالية فقط.
+
                     tr("يترجم محتوى التطبيق تلقائياً عبر ترجمة جوجل"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -469,14 +624,6 @@ private fun LanguageSelector(selected: AppLanguage, isChanging: Boolean, onSelec
     }
 }
 
-/**
- * بطاقة اختيار لغة واضحة (بدل شريحة FilterChip صغيرة كانت تستخدم نفس
- * الأيقونة لكلا الخيارين، ما جعلها — بحسب ملاحظة مستخدم فعلية — "غير
- * واضحة إطلاقاً"): حدّ ولون خلفية مميّزان جداً للخيار المُفعَّل، وعلامة ✓
- * صريحة بدل الاعتماد على تباين لوني خفيف فقط، مع مؤشر تحميل صغير أثناء
- * التبديل الفعلي (إعادة إنشاء الشاشة + الترجمة) بدل بقاء الزر بلا أي رد
- * فعل مرئي على الضغطة.
- */
 @Composable
 private fun LanguageOptionCard(
     selected: Boolean,
@@ -599,8 +746,7 @@ private fun FontScaleRow(fontScale: Int, onFontScaleChange: (Int) -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         val sliderInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        // مقبض دائري واضح بدل الخط العمودي الافتراضي الذي كان يلتصق
-        // بحافة المسار، ومسار بنقاط توقّف متناسقة مع المقبض.
+
         Slider(
             value = fontScale.toFloat(),
             onValueChange = { onFontScaleChange(it.roundToInt()) },
@@ -653,8 +799,7 @@ private fun PaletteRow(
             }
         }
         Spacer(Modifier.height(14.dp))
-        // شبكة مرتّبة تلتفّ على أكثر من سطر بدل صفّ واحد مقصوص من الجانب:
-        // كل الألوان ظاهرة دفعة واحدة بلا حاجة لاكتشاف التمرير الأفقي.
+
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -681,10 +826,7 @@ private fun PaletteSwatch(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    // خيار "بدون تلوين" هو إيقاف/تشغيل التلوين نفسه، فمن المهم أن يكون
-    // مميّزاً بصرياً عن باقي الدوائر الملوّنة (وإلا بدا مجرّد لون رمادي
-    // إضافي بينها) — لذلك يحمل أيقونة "ممنوع" ثابتة بدل الاكتفاء بلون
-    // خلفيته، بغضّ النظر عن حالة الاختيار.
+
     val isNone = palette == ThemePalette.NONE
     Box(
         modifier = Modifier
@@ -825,13 +967,10 @@ private fun UpdateRow(
     onInstallUpdate: () -> Unit,
     onCancelDownload: () -> Unit = {}
 ) {
-    // أندرويد 13+ يتطلّب إذناً صريحاً قبل إظهار أي إشعار — بما فيها إشعار
-    // تقدّم تحميل التحديث بالخلفية. التحميل نفسه يعمل حتى بدون هذا الإذن،
-    // فقط الإشعار لن يظهر، لذا لا نمنع التحميل إن رُفض — فقط نطلبه مرة
-    // بشكل استباقي عند أول ضغطة على "تحميل التحديث".
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* النتيجة لا تغيّر أي شيء هنا — راجع التعليق أعلاه. */ }
+    ) {  }
     val context = LocalContext.current
     fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -882,10 +1021,7 @@ private fun UpdateRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                // طابع داخلي يوثّق آخر جولة تحسينات هندسة واجهة (ترجمة أدوات
-                // الإدارة/الخصوصية، معالج إعداد اللغة الأول، وتحسينات أداء
-                // الزجاج السائل) — يظهر بخط صغير خافت تحت رقم الإصدار كي لا
-                // يُشوّش على المستخدم العادي لكنه موثَّق ومرئي عند الحاجة.
+
                 Text(
                     UI_ENGINEERING_BUILD_TAG,
                     style = MaterialTheme.typography.labelSmall,
@@ -897,9 +1033,7 @@ private fun UpdateRow(
 
         AnimatedContent(
             targetState = updateState,
-            // إصلاح: كان بلا easing صريح (منحنى Compose الافتراضي)، بخلاف
-            // منحنى [AppMotion.Smooth] الموحّد المستخدم بكل حركات التطبيق
-            // الأخرى — الآن موحّدة معها.
+
             transitionSpec = { fadeIn(tween(220, easing = AppMotion.Smooth)) togetherWith fadeOut(tween(150, easing = AppMotion.Smooth)) },
             label = "updateCheckState"
         ) { state ->
@@ -1001,7 +1135,7 @@ private fun UpdateRow(
                         Spacer(Modifier.height(12.dp))
                         AnimatedContent(
                             targetState = downloadState,
-                            // نفس التوحيد أعلاه: منحنى AppMotion.Smooth بدل الافتراضي.
+
                             transitionSpec = { fadeIn(tween(220, easing = AppMotion.Smooth)) togetherWith fadeOut(tween(150, easing = AppMotion.Smooth)) },
                             label = "updateDownloadState"
                         ) { dState ->

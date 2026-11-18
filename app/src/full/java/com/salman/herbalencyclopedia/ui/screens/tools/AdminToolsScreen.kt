@@ -16,6 +16,12 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import com.salman.herbalencyclopedia.ui.components.GlassIconButton
 import com.salman.herbalencyclopedia.ui.components.GlassTopBar
+import com.salman.herbalencyclopedia.ui.components.GlassSurface
+import com.salman.herbalencyclopedia.ui.components.GlassScreenHeader
+import com.salman.herbalencyclopedia.ui.components.PressableCard
+import com.salman.herbalencyclopedia.ui.theme.LocalAppColors
+import com.salman.herbalencyclopedia.ui.theme.Radius
+import com.salman.herbalencyclopedia.ui.theme.Spacing
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +58,7 @@ fun AdminToolsScreen(
     onRestoreBackup: (String, (Boolean, String?) -> Unit) -> Unit,
     onMigrateImages: ((Boolean, String?) -> Unit) -> Unit = {},
     onUpdateSettingsClick: () -> Unit,
-    // ── إعدادات "سيمو المساعد" (HerbAssistant) — تُمرَّر حيّة من
-    // DataStore عبر HerbalNavGraph، وتُعدَّل هنا مباشرة كـ "أدوات مطور" ──
+
     aiSimilarityThreshold: Float = AiConfig.defaultSimilarityThreshold.toFloat(),
     aiSearchThreshold: Float = AiConfig.defaultSearchThreshold.toFloat(),
     aiExtraStopWords: Set<String> = emptySet(),
@@ -61,37 +66,28 @@ fun AdminToolsScreen(
     onSetAiSearchThreshold: (Float) -> Unit = {},
     onSetAiExtraStopWords: (Set<String>) -> Unit = {},
     onResetAiSettings: () -> Unit = {},
-    // ═══ فصل "الحالات المدرَّبة" و"تعلّم سيمو الذاتي" في شاشتين مستقلتين ═══
-    // كانتا بطاقتين ضخمتين مدمجتين ضمن قائمة "أدوات الإدارة" الطويلة نفسها
-    // (راجع AiTrainingDevTools/AiSelfLearningDevTools أدناه — ما زالتا هنا
-    // وتُستخدمان الآن داخل SemoTrainedCasesScreen/SemoSelfLearningScreen)،
-    // فتتيه القائمة الرئيسية بينهما وبين بقية الأدوات القصيرة. الآن كل
-    // واحدة زر مستقل بنفس مبدأ "إعدادات التحديثات" (AdminUpdate) — يفتح
-    // شاشة كاملة خاصة بها بدل الظهور دوماً مدموجتين هنا.
+
     onOpenTrainedCases: () -> Unit = {},
     onOpenSemoLearning: () -> Unit = {},
     onOpenSemoWeb: () -> Unit = {},
-    // ── أداة إدمن جديدة بطلب صريح: "كم جهاز يستخدم الموسوعة" — راجع
-    // DeviceStatsRepository وAppViewModel.refreshDeviceStats للتفاصيل
-    // الكاملة. تُجلَب فقط عند الضغط على زر التحديث هنا (لا تلقائياً عند
-    // فتح الشاشة) لتفادي أي قراءة إضافية غير مطلوبة فعلياً.
+
     deviceStatsLoading: Boolean = false,
     deviceStatsTotal: Long? = null,
     deviceStatsActive7d: Long? = null,
     deviceStatsError: String? = null,
     onRefreshDeviceStats: () -> Unit = {},
-    // ── نمو الأجهزة يوماً بيوم — بطاقة إدمن جديدة، راجع AppViewModel.refreshDeviceGrowth ──
+
     deviceGrowthLoading: Boolean = false,
     deviceGrowth: List<Pair<String, Int>> = emptyList(),
     deviceGrowthError: String? = null,
     onRefreshDeviceGrowth: () -> Unit = {},
-    // ── سجل أعطال عن بعد — بطاقة إدمن جديدة، راجع AppViewModel.refreshCrashLogs/clearCrashLogs ──
+
     crashLogsLoading: Boolean = false,
     crashLogs: List<com.salman.herbalencyclopedia.data.repository.CrashLog> = emptyList(),
     crashLogsError: String? = null,
     onRefreshCrashLogs: () -> Unit = {},
     onClearCrashLogs: ((Boolean, String?) -> Unit) -> Unit = { _ -> },
-    // ── وضع الصيانة — بطاقة إدمن جديدة، راجع AppViewModel.saveMaintenanceConfig ──
+
     maintenanceEnabled: Boolean = false,
     maintenanceMessage: String = "",
     onSaveMaintenanceConfig: (Boolean, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _ -> }
@@ -100,11 +96,6 @@ fun AdminToolsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    // ── نصوص مُترجَمة مُحسَّبة سلفاً داخل نطاق composable: تُستخدم لاحقاً من
-    // دوال/lambdas عادية غير composable (notify، restoreLauncher، أزرار
-    // المشاركة) حيث لا يمكن استدعاء tr() مباشرة لأنه composable. هذا هو
-    // السبب الجذري لبقاء "أدوات الإدارة" بالعربية دوماً بغض النظر عن لغة
-    // التطبيق المختارة — كانت كل هذه النصوص تُمرَّر حرفياً بلا تمريرها على tr(). ──
     val msgOpSuccess = tr("تمت العملية بنجاح")
     val msgOpError = tr("حدث خطأ، حاول مرة أخرى")
     val msgBackupRestored = tr("تمت استعادة النسخة الاحتياطية")
@@ -138,27 +129,31 @@ fun AdminToolsScreen(
             notify(false, msgFileReadFailed)
         }
     }
+    LaunchedEffect(Unit) {
+        onRefreshDeviceStats()
+        onRefreshDeviceGrowth()
+        onRefreshCrashLogs()
+    }
     var categoryName by remember { mutableStateOf("") }
     var confirmAction by remember { mutableStateOf<String?>(null) }
-    // ── تعديل (إعادة تسمية) تصنيف: لم تكن هذه الميزة موجودة إطلاقاً في
-    // الواجهة رغم توفّرها في طبقة البيانات — كان المسؤول قادراً فقط على
-    // إضافة تصنيف جديد أو حذف تصنيف قائم، لا تصحيح اسم موجود. ──
+
     var editingCategory by remember { mutableStateOf<Category?>(null) }
     var editingCategoryName by remember { mutableStateOf("") }
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        topBar = { GlassTopBar(title = { Text(tr("أدوات الإدارة")) }, navigationIcon = { GlassIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("رجوع")) } }) },
+        topBar = { GlassScreenHeader(title = tr("أدوات الإدارة"), onBack = onBack) },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text(tr("إحصائيات الاستخدام"), style = MaterialTheme.typography.titleLarge) }
+        LazyColumn(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize(), contentPadding = PaddingValues(start = Spacing.md, end = Spacing.md, top = Spacing.md, bottom = Spacing.lg + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            item { AdminSectionHeader(tr("إحصائيات الاستخدام")) }
             item {
                 DeviceStatsCard(
                     loading = deviceStatsLoading,
                     total = deviceStatsTotal,
                     active7d = deviceStatsActive7d,
+                    newInPeriod = if (deviceGrowth.isEmpty()) null else deviceGrowth.sumOf { it.second }.toLong(),
                     error = deviceStatsError,
-                    onRefresh = onRefreshDeviceStats
+                    onRefresh = { onRefreshDeviceStats(); onRefreshDeviceGrowth() }
                 )
             }
             item {
@@ -169,9 +164,9 @@ fun AdminToolsScreen(
                     onRefresh = onRefreshDeviceGrowth
                 )
             }
-            item { Text(tr("معلومات هذا البناء"), style = MaterialTheme.typography.titleLarge) }
+            item { AdminSectionHeader(tr("معلومات هذا البناء")) }
             item { BuildInfoCard() }
-            item { Text(tr("وضع الصيانة"), style = MaterialTheme.typography.titleLarge) }
+            item { AdminSectionHeader(tr("وضع الصيانة")) }
             item {
                 MaintenanceModeCard(
                     enabled = maintenanceEnabled,
@@ -180,7 +175,7 @@ fun AdminToolsScreen(
                     notify = { ok, msg -> notify(ok, msg) }
                 )
             }
-            item { Text(tr("سجل الأعطال"), style = MaterialTheme.typography.titleLarge) }
+            item { AdminSectionHeader(tr("سجل الأعطال")) }
             item {
                 CrashLogsCard(
                     loading = crashLogsLoading,
@@ -190,7 +185,7 @@ fun AdminToolsScreen(
                     onClear = { onClearCrashLogs { ok, msg -> notify(ok, msg) } }
                 )
             }
-            item { Text(tr("الصيانة والمزامنة"), style = MaterialTheme.typography.titleLarge) }
+            item { AdminSectionHeader(tr("الصيانة والمزامنة")) }
             item { AdminButton(Icons.Filled.Sync, "تحديث البيانات", "جلب أحدث نسخة من Firestore", { onRefresh(); notify(true, msgDataRefreshing) }) }
             item { AdminButton(Icons.Filled.NetworkCheck, "اختبار الاتصال", "التحقق من الوصول إلى البيانات", { onTestConnection { ok, msg -> notify(ok, msg) } }) }
             item { AdminButton(Icons.Filled.Backup, "نسخة احتياطية", "مشاركة JSON تشمل الأعشاب والتصنيفات", { shareFile(context, "harbs-backup.json", "application/json", backupJson(categories, herbs, blends), strBackupTitle) }) }
@@ -200,7 +195,7 @@ fun AdminToolsScreen(
             item { AdminButton(Icons.Filled.Share, "مشاركة التطبيق", "فتح مشاركة النظام", { shareApp(context, strAppShareText, strShareChooserTitle) }) }
             item { AdminButton(Icons.Filled.Link, "نسخ رابط التطبيق", "نسخ رابط المشروع إلى الحافظة", { context.getSystemService(Context.CLIPBOARD_SERVICE).let { (it as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("app", "https://github.com/")); }; notify(true, msgLinkCopied) }) }
             item { AdminButton(Icons.Filled.SystemUpdate, "إعدادات التحديثات", "تعديل مستودع ورابط وملاحظات التحديث", onUpdateSettingsClick) }
-            item { Text(tr("التصنيفات"), style = MaterialTheme.typography.titleLarge) }
+            item { AdminSectionHeader(tr("التصنيفات")) }
             item {
                 OutlinedTextField(
                     categoryName, { categoryName = it }, label = { Text(tr("اسم تصنيف جديد")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -214,22 +209,25 @@ fun AdminToolsScreen(
                 )
             }
             items(categories, key = { it.id }) { c ->
-                ListItem(
-                    headlineContent = { Text(c.name) },
-                    supportingContent = { Text(tr("${herbs.count { it.categoryId == c.id }} عشبة")) },
-                    trailingContent = {
-                        Row {
-                            GlassIconButton(onClick = { editingCategory = c; editingCategoryName = c.name }) {
-                                Icon(Icons.Filled.Edit, tr("تعديل"))
-                            }
-                            GlassIconButton(onClick = { confirmAction = "category:${c.id}" }) {
-                                Icon(Icons.Filled.Delete, tr("حذف"), tint = MaterialTheme.colorScheme.error)
+                AdminCard {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                        headlineContent = { Text(c.name) },
+                        supportingContent = { Text(tr("${herbs.count { it.categoryId == c.id }} عشبة")) },
+                        trailingContent = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                GlassIconButton(onClick = { editingCategory = c; editingCategoryName = c.name }) {
+                                    Icon(Icons.Filled.Edit, tr("تعديل"))
+                                }
+                                GlassIconButton(onClick = { confirmAction = "category:${c.id}" }) {
+                                    Icon(Icons.Filled.Delete, tr("حذف"), tint = LocalAppColors.current.danger)
+                                }
                             }
                         }
-                    }
-                )
+                    )
+                }
             }
-            item { Text(tr("إجراءات خطرة"), style = MaterialTheme.typography.titleLarge) }
+            item { AdminSectionHeader(tr("إجراءات خطرة")) }
             item { AdminButton(Icons.Filled.DeleteSweep, "مسح جميع الأعشاب", "حذف كل الأعشاب من Firestore", { confirmAction = "herbs" }, danger = true) }
             item { AdminButton(Icons.Filled.DeleteForever, "حذف كل البيانات", "حذف الأعشاب والتصنيفات", { confirmAction = "all" }, danger = true) }
             item { AdminButton(Icons.Filled.CleaningServices, "تنظيف المفضلة", "حذف المفضلة المحلية", { onClearFavorites(); notify(true, msgFavoritesCleared) }) }
@@ -296,85 +294,103 @@ fun AdminToolsScreen(
 }
 
 @Composable private fun AdminButton(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit, danger: Boolean = false) {
-    val tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    Card(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        ListItem(
-            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-            leadingContent = {
-                Box(
-                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) { Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp)) }
-            },
-            headlineContent = { Text(tr(title)) },
-            supportingContent = { Text(tr(subtitle)) }
-        )
-    }
-}
-
-/**
- * بطاقة "كم جهاز يستخدم الموسوعة" — أداة إدمن جديدة بطلب صريح من المستخدم.
- * لا تُحمَّل تلقائياً عند فتح الشاشة (القيم تبدأ null)؛ فقط عند الضغط على
- * "تحديث" (راجع AppViewModel.refreshDeviceStats وDeviceStatsRepository)،
- * تفادياً لأي قراءة Firestore غير مطلوبة فعلياً في كل مرة تُفتح فيها لوحة
- * الإدارة.
- */
-@Composable
-private fun DeviceStatsCard(
-    loading: Boolean,
-    total: Long?,
-    active7d: Long?,
-    error: String?,
-    onRefresh: () -> Unit
-) {
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    val colors = LocalAppColors.current
+    val tint = if (danger) colors.danger else colors.accent
+    PressableCard(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(Radius.md)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
             Box(
-                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.PhoneAndroid, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-
-            Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(tr("عدد الأجهزة"), style = MaterialTheme.typography.titleMedium)
-                when {
-                    error != null -> Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    total == null -> Text(tr("اضغط تحديث لعرض العدد"), style = MaterialTheme.typography.bodySmall)
-                    else -> Text(
-                        tr("الإجمالي: $total  ·  نشط آخر 7 أيام: ${active7d ?: 0}"),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-
-            if (loading) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
-            } else {
-                GlassIconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = tr("تحديث"))
-                }
+            ) { Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp)) }
+            Column(Modifier.weight(1f)) {
+                Text(tr(title), style = MaterialTheme.typography.titleSmall, color = if (danger) colors.danger else MaterialTheme.colorScheme.onSurface)
+                Text(tr(subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
-/**
- * بطاقة "نمو الأجهزة" — عدد الأجهزة الجديدة يوماً بيوم لآخر 14 يوماً، رسم
- * بياني بسيط بأعمدة (Canvas خفيف بلا أي مكتبة رسوم خارجية). نفس مبدأ
- * DeviceStatsCard أعلاه: لا تُجلَب تلقائياً، فقط عند الضغط على "تحديث".
- */
+@Composable
+private fun AdminCard(content: @Composable ColumnScope.() -> Unit) {
+    GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(Radius.md)) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun AdminSectionHeader(title: String) {
+    Row(Modifier.fillMaxWidth().padding(top = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 4.dp, height = 18.dp).clip(RoundedCornerShape(2.dp)).background(LocalAppColors.current.accent))
+        Spacer(Modifier.width(Spacing.xs))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun KpiTile(
+    modifier: Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: androidx.compose.ui.graphics.Color,
+    value: String,
+    label: String
+) {
+    GlassSurface(modifier, RoundedCornerShape(Radius.md), elevated = true) {
+        Column(Modifier.fillMaxWidth().padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
+    }
+}
+
+@Composable
+private fun DeviceStatsCard(
+    loading: Boolean,
+    total: Long?,
+    active7d: Long?,
+    newInPeriod: Long?,
+    error: String?,
+    onRefresh: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    AdminCard {
+        Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("عدد الأجهزة"), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text(
+                        tr("أجهزة النسخة العامة (public) فقط"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                } else {
+                    GlassIconButton(onClick = onRefresh) {
+                        Icon(Icons.Filled.Refresh, contentDescription = tr("تحديث"))
+                    }
+                }
+            }
+            if (error != null) {
+                Text(error, color = colors.danger, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                KpiTile(Modifier.weight(1f), Icons.Filled.PhoneAndroid, colors.accent, total?.toString() ?: "—", tr("إجمالي الأجهزة"))
+                KpiTile(Modifier.weight(1f), Icons.Filled.Bolt, colors.warning, active7d?.toString() ?: "—", tr("نشط آخر 7 أيام"))
+                KpiTile(Modifier.weight(1f), Icons.Filled.PersonAdd, colors.simoStart, newInPeriod?.toString() ?: "—", tr("جديد آخر 14 يوم"))
+            }
+        }
+    }
+}
+
 @Composable
 private fun DeviceGrowthCard(
     loading: Boolean,
@@ -382,11 +398,7 @@ private fun DeviceGrowthCard(
     error: String?,
     onRefresh: () -> Unit
 ) {
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.TrendingUp, null, tint = MaterialTheme.colorScheme.primary)
@@ -405,19 +417,31 @@ private fun DeviceGrowthCard(
                 data.isEmpty() -> Text(tr("اضغط تحديث لعرض بيانات النمو"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
                     val maxCount = (data.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
-                    val barColor = MaterialTheme.colorScheme.primary
+                    val barColor = LocalAppColors.current.accent
+                    val trackColor = LocalAppColors.current.cardBorder
                     androidx.compose.foundation.Canvas(
-                        modifier = Modifier.fillMaxWidth().height(100.dp)
+                        modifier = Modifier.fillMaxWidth().height(120.dp)
                     ) {
-                        val barSpacing = 4.dp.toPx()
+                        val barSpacing = 6.dp.toPx()
                         val barWidth = (size.width - barSpacing * (data.size - 1)) / data.size
+                        val radius = androidx.compose.ui.geometry.CornerRadius(barWidth / 3f, barWidth / 3f)
                         data.forEachIndexed { index, (_, count) ->
-                            val barHeight = size.height * (count.toFloat() / maxCount)
-                            drawRect(
-                                color = barColor,
-                                topLeft = androidx.compose.ui.geometry.Offset(index * (barWidth + barSpacing), size.height - barHeight),
-                                size = androidx.compose.ui.geometry.Size(barWidth, barHeight)
+                            val x = index * (barWidth + barSpacing)
+                            drawRoundRect(
+                                color = trackColor,
+                                topLeft = androidx.compose.ui.geometry.Offset(x, 0f),
+                                size = androidx.compose.ui.geometry.Size(barWidth, size.height),
+                                cornerRadius = radius
                             )
+                            val barHeight = if (count == 0) 0f else (size.height * (count.toFloat() / maxCount)).coerceAtLeast(barWidth / 2f)
+                            if (barHeight > 0f) {
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = androidx.compose.ui.geometry.Offset(x, size.height - barHeight),
+                                    size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+                                    cornerRadius = radius
+                                )
+                            }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -434,23 +458,13 @@ private fun DeviceGrowthCard(
     }
 }
 
-/**
- * بطاقة "معلومات هذا البناء" — versionName/versionCode/النكهة/وقت التصريف
- * الفعلي (BuildConfig.BUILD_TIME_MILLIS، راجع build.gradle.kts). مفيدة
- * للتأكد من أن نسخة الاختبار الحالية على الجهاز هي فعلاً آخر بناء، خصوصاً
- * عند وجود عدة نسخ full/public على نفس الجهاز.
- */
 @Composable
 private fun BuildInfoCard() {
     val buildDate = remember {
         java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
             .format(java.util.Date(com.salman.herbalencyclopedia.BuildConfig.BUILD_TIME_MILLIS))
     }
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
@@ -465,12 +479,6 @@ private fun BuildInfoCard() {
     }
 }
 
-/**
- * بطاقة "وضع الصيانة" — تبديل يوقف نسخة public مؤقتاً برسالة للمستخدمين،
- * راجع MaintenanceRepository وMainActivity.MaintenanceScreen. التبديل هنا
- * يُخزَّن فقط محلياً حتى الضغط على "حفظ"، فلا يُطبَّق على المستخدمين إلا
- * بعد تأكيد صريح، تفادياً لتفعيل الصيانة بالخطأ بلمسة واحدة.
- */
 @Composable
 private fun MaintenanceModeCard(
     enabled: Boolean,
@@ -483,11 +491,7 @@ private fun MaintenanceModeCard(
     var saving by remember { mutableStateOf(false) }
     val msgSaved = tr("تم حفظ إعدادات الصيانة")
 
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -522,11 +526,6 @@ private fun MaintenanceModeCard(
     }
 }
 
-/**
- * بطاقة "سجل الأعطال" — آخر الأعطال المُبلَّغ عنها تلقائياً من مُعترِض
- * الاستثناءات (راجع HerbalApp.onCreate وCrashLogRepository). لا تُجلَب
- * تلقائياً؛ فقط عند الضغط على "تحديث".
- */
 @Composable
 private fun CrashLogsCard(
     loading: Boolean,
@@ -536,11 +535,7 @@ private fun CrashLogsCard(
     onClear: () -> Unit
 ) {
     val dateFormatter = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US) }
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.BugReport, null, tint = MaterialTheme.colorScheme.primary)
@@ -586,12 +581,7 @@ private fun CrashLogsCard(
         }
     }
 }
-/**
- * شاشة مستقلة لـ"الحالات المدرَّبة" — كانت بطاقة (AiTrainingDevTools) مدمجة
- * ضمن قائمة "أدوات الإدارة" الطويلة، فتُفتح الآن من زر خاص بها بدل الظهور
- * دوماً هناك. المحتوى نفسه بلا أي تغيير (نفس AiTrainingDevTools أدناه)،
- * فقط بشاشة وTopBar خاصين بها.
- */
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SemoTrainedCasesScreen(
@@ -622,18 +612,6 @@ fun SemoTrainedCasesScreen(
     }
 }
 
-/**
- * شاشة مستقلة لـ"تعلّم سيمو الذاتي" — بنفس مبدأ SemoTrainedCasesScreen
- * أعلاه، تحتوي فقط بطاقة AiSelfLearningDevTools بدل دمجها ضمن قائمة أدوات
- * الإدارة الطويلة.
- */
-/**
- * مراجعة المطوّر لما تعلّمه سيمو من الإنترنت:
- *  - أعشاب غير موجودة بالموسوعة بحث عنها Gemini (بحالة "غير معتمد" حتى تراجعها).
- *    "إضافة للموسوعة" تنقلها كعشبة حقيقية (بلا فئة، يمكن تعديلها لاحقاً) وتحذف السجل المؤقت.
- *  - أسماء بديلة لأعشاب موجودة (تلقائية، للحذف فقط إن كانت خاطئة).
- *  - أسئلة لم يجد لها سيمو جواباً، مرتّبة بعدد التكرار: دليلك لما ينقص الموسوعة.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SemoWebKnowledgeScreen(
@@ -749,13 +727,6 @@ fun SemoSelfLearningScreen(
     }
 }
 
-/**
- * حذف جذري من Firebase. المشكلة التي يحلّها: «حذف/مسح الكل» القديم كان يخفض تصويت الحالة ويمسح النسخة
- * المحلية فقط، فتعود الحالة من Firebase عند أول مزامنة. هنا:
- *  - «تحميل ما في Firebase» يعرض كل الحالات الفعلية (حتى المخفية بالفلاتر)، مع بحث («بقدونس»).
- *  - «حذف نهائي» يحذف المستند نفسه من Firebase.
- *  - أزرار المسح الشامل (متعلَّم / مدرَّب / معرفة الإنترنت / الكل) بعد تأكيد.
- */
 @Composable
 private fun SemoRadicalWipeCard(
     onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit,
@@ -866,13 +837,6 @@ private fun SemoRadicalWipeCard(
     }
 }
 
-/**
- * أدوات مطور لضبط "تدريب" سيمو المساعد (HerbAssistant): عتبتا
- * التشابه المستخدمتان في تجميع النقاط والبحث الحر، وكلمات إيقاف إضافية
- * لتحسين تحليل النصوص العربية الخاصة بالموسوعة، مع مساحة اختبار حيّة
- * تُظهر إجابة المساعد فوراً على أي سؤال باستخدام أعشاب حقيقية من القاعدة —
- * كل تغيير هنا يُحفظ ويُطبَّق مباشرة بلا أي حظر أو قيد إضافي على الإجابات.
- */
 @Composable
 private fun AiAssistantDevTools(
     herbs: List<Herb>,
@@ -889,13 +853,6 @@ private fun AiAssistantDevTools(
     var testHerbIds by remember { mutableStateOf(setOf<String>()) }
     var testAnswer by remember { mutableStateOf<String?>(null) }
 
-    // حالة قاموس المرادفات المحلي (Rabih Dictionary + Arabic WordNet، انظر
-    // DictionaryLexicon) — يُحمَّل مرة واحدة في الخلفية عند إقلاع التطبيق،
-    // فيُحتمل جداً أنه جاهز بالفعل عند فتح هذه الشاشة. هذا الاستقصاء
-    // (كل 300ms حتى انتهاء المحاولة) مجرّد مؤشر حيّ للمطوّر أثناء الاختبار.
-    // يتوقف فور *انتهاء* المحاولة (loadAttempted) سواء نجحت أم فشلت — قبلاً
-    // كان يتوقف فقط عند النجاح، فكان الفشل يبدو مطابقاً بصرياً لـ"لا يزال
-    // يُحمَّل" بلا أي طريقة للتمييز بينهما أو معرفة سبب الفشل الفعلي.
     var lexiconReady by remember { mutableStateOf(DictionaryLexicon.isReady) }
     var lexiconAttempted by remember { mutableStateOf(DictionaryLexicon.loadAttempted) }
     LaunchedEffect(Unit) {
@@ -906,11 +863,7 @@ private fun AiAssistantDevTools(
         }
     }
 
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Psychology, null, tint = MaterialTheme.colorScheme.primary)
@@ -923,11 +876,6 @@ private fun AiAssistantDevTools(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // مؤشر يؤكّد أن قاموس المرادفات المحلي (الذي يوسّع فهم البحث الحر
-            // وشاشتَي البحث المباشر بمرادفات عامة) حُمِّل فعلاً — بثلاث حالات
-            // مميَّزة بصرياً الآن بدل حالتين: "لا يزال يعمل" تختلف عن "انتهى
-            // بفشل" (وتعرض سبب الفشل الفعلي من Logcat/lastError)، فلا يبقى
-            // فشل حقيقي متنكّراً في هيئة تحميل عالق للأبد.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     when {
@@ -1020,13 +968,6 @@ private fun AiAssistantDevTools(
 
 private fun Float.roundToIntPct(): Int = this.roundToInt()
 
-/**
- * أدوات مطور لـ"تطوير الفهم" الفعلي لسيمو بما يتجاوز عتبات المطابقة: يضيف
- * المطوّر هنا مرادفات (كلمات جديدة يفهمها سيمو كأنها كلمة أخرى معروفة له)
- * وحالات مدرَّبة كاملة (سؤال نموذجي + الرد المطلوب بالضبط)، فيتعلّم سيمو
- * التعامل مع صياغات أو حالات لم يغطها المنطق العام جيداً — كل ذلك يُحفظ
- * ويُطبَّق فوراً بلا إعادة بناء التطبيق.
- */
 @Composable
 private fun AiTrainingDevTools(
     synonyms: Map<String, String>,
@@ -1041,11 +982,7 @@ private fun AiTrainingDevTools(
     var newPattern by remember { mutableStateOf("") }
     var newResponse by remember { mutableStateOf("") }
 
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.School, null, tint = MaterialTheme.colorScheme.primary)
@@ -1058,7 +995,6 @@ private fun AiTrainingDevTools(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // ── عتبة مطابقة الحالات المدرَّبة ──
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(tr("حساسية مطابقة الحالات المدرَّبة: ${(trainedThreshold * 100).roundToIntPct()}%"), style = MaterialTheme.typography.labelLarge)
                 Slider(value = trainedThreshold, onValueChange = onTrainedThresholdChange, valueRange = 0.1f..0.95f)
@@ -1071,7 +1007,6 @@ private fun AiTrainingDevTools(
 
             HorizontalDivider()
 
-            // ── مرادفات ──
             Text(tr("مرادفات (كلمات جديدة يفهمها سيمو)"), style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
             if (synonyms.isEmpty()) {
                 Text(tr("لا توجد مرادفات مضافة بعد."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1113,7 +1048,6 @@ private fun AiTrainingDevTools(
 
             HorizontalDivider()
 
-            // ── حالات مدرَّبة ──
             Text(tr("حالات مدرَّبة (سؤال ← رد مخصّص)"), style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
             if (trainedExamples.isEmpty()) {
                 Text(tr("لا توجد حالات مدرَّبة بعد."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1161,15 +1095,6 @@ private fun AiTrainingDevTools(
     }
 }
 
-/**
- * أدوات مطور لمراجعة "تعلّم سيمو الذاتي": كل حالة هنا وُلدت تلقائياً من
- * إجابة بحث حر أعطاها سيمو فعلاً من بيانات الموسوعة، وقيّمها مستخدم حقيقي
- * بـ 👍 في شاشة الدردشة — أي أن المصدر بالكامل هو الموسوعة + استخدام
- * فعلي، وليس تخميناً. يمكن للمطوّر من هنا: تعطيل التعلّم الذاتي كلياً،
- * حذف حالة بعينها (لو كانت غير دقيقة)، "ترقيتها" لتصبح حالة تدريب يدوية
- * دائمة (تنتقل للقائمة المحمية في [AiTrainingDevTools])، أو مسح كل ما
- * تعلّمه سيمو والبدء من جديد.
- */
 @Composable
 private fun AiSelfLearningDevTools(
     autoLearnedExamples: List<TrainedExample>,
@@ -1180,11 +1105,7 @@ private fun AiSelfLearningDevTools(
     onDemoteLearnedExample: (String) -> Unit,
     onPromoteToTrained: (TrainedExample) -> Unit
 ) {
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    AdminCard {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
@@ -1270,7 +1191,6 @@ private fun AiSelfLearningDevTools(
     }
 }
 
-
 private fun backupJson(categories: List<Category>, herbs: List<Herb>, blends: List<com.salman.herbalencyclopedia.data.model.Blend>): String {
     val root = org.json.JSONObject()
     root.put("categories", org.json.JSONArray().apply { categories.forEach { put(org.json.JSONObject().apply { put("id",it.id); put("name",it.name); put("icon",it.icon ?: "") }) } })
@@ -1293,29 +1213,11 @@ private fun backupJson(categories: List<Category>, herbs: List<Herb>, blends: Li
 }
 private fun csvText(herbs: List<Herb>): String {
     fun e(s:String) = "\"" + s.replace("\"", "\"\"") + "\""
-    // BOM (U+FEFF) في البداية ضروري لفتح Excel/Sheets الملف بترميز UTF-8
-    // الصحيح تلقائياً؛ بدونه يعرض Excel كل النصوص العربية كرموز مشوَّهة
-    // (؟؟؟ أو حروف عشوائية) رغم أن الملف نفسه سليم تماماً بترميز UTF-8 —
-    // هذا سبب شكوى "تصدير CSV فيه مشكلة" الأكثر شيوعاً مع بيانات عربية.
+
     return "\uFEFF" + buildString { appendLine("name,category_id,benefits,warnings,harms,usage,notes,image_url"); herbs.forEach { appendLine(listOf(it.name,it.categoryId ?: "",it.benefits,it.warnings,it.harms,it.usage,it.notes,it.imageUrl ?: "").joinToString(",", transform=::e)) } }
 }
 private fun shareApp(context: Context, shareText: String, chooserTitle: String) { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, shareText) }, chooserTitle)) }
 
-/**
- * يكتب [text] إلى ملف حقيقي في cacheDir/exports (انظر res/xml/file_paths.xml)
- * ثم يشاركه عبر FileProvider كـ content:// Uri بدل مشاركته كنص خام مباشر.
- *
- * كانت النسخة الاحتياطية وCSV تُشارَكان سابقاً عبر Intent.EXTRA_TEXT (نص
- * خام) بدل ملف فعلي، وهذا يسبب مشكلتين حقيقيتين:
- * 1) قيد حجم صارم على بيانات الـIntent بين التطبيقات (Binder transaction،
- *    ~1 ميجابايت لكل التطبيق)؛ مع نمو عدد الأعشاب يفشل التصدير بصمت أو
- *    يتحطم التطبيق (TransactionTooLargeException) دون أي ملف يصل فعلياً.
- * 2) التطبيقات المستقبِلة (واتساب، الرسائل، إلخ) تتعامل مع النص كرسالة لا
- *    كملف .json/.csv، فيضيع الامتداد والترميز الصحيحين، ولا يمكن اختيار
- *    "استعادة نسخة" لاحقاً على نفس المحتوى مباشرة لأنه لم يعد ملفاً أصلاً.
- * الكتابة كملف حقيقي ومشاركته بامتداده ونوعه (MIME) الصحيحين تحل المشكلتين
- * معاً، وتسمح أيضاً بحفظه مباشرة عبر "حفظ في الجهاز" من قائمة المشاركة.
- */
 private fun shareFile(context: Context, fileName: String, mimeType: String, text: String, chooserTitle: String) {
     val exportsDir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
     val file = java.io.File(exportsDir, fileName)

@@ -12,6 +12,25 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import android.content.Intent
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import com.salman.herbalencyclopedia.ui.components.GlassCircleButton
+import com.salman.herbalencyclopedia.ui.components.GlassSurface
+import com.salman.herbalencyclopedia.ui.components.HerbTileCard
+import com.salman.herbalencyclopedia.ui.components.ImageScrim
+import com.salman.herbalencyclopedia.ui.components.SectionTitle
+import com.salman.herbalencyclopedia.ui.components.categoryAccent
+import com.salman.herbalencyclopedia.ui.theme.LocalAppColors
+import com.salman.herbalencyclopedia.ui.theme.OnImage
+import com.salman.herbalencyclopedia.ui.theme.OnImageMuted
+import com.salman.herbalencyclopedia.ui.theme.Radius
+import com.salman.herbalencyclopedia.ui.theme.Spacing
+import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,7 +72,8 @@ private data class InfoSection(
     val content: String,
     val icon: ImageVector,
     val tint: Color,
-    val expandedByDefault: Boolean
+    val expandedByDefault: Boolean,
+    val alert: Boolean = false
 )
 
 private data class WarningBadge(val label: String, val icon: ImageVector, val color: Color)
@@ -79,31 +99,36 @@ fun HerbDetailScreen(
     isFavorite: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onReportIssue: () -> Unit
+    onReportIssue: () -> Unit,
+    relatedHerbs: List<Herb> = emptyList(),
+    onRelatedClick: (Herb) -> Unit = {},
+    onAskSimo: () -> Unit = {}
 ) {
+    val colors = LocalAppColors.current
+    val context = LocalContext.current
     val sections = listOf(
-        InfoSection("benefits", tr("الفوائد"), herb.benefits, Icons.Filled.Favorite, Color(0xFF5B7A2B), true),
-        InfoSection("usage", tr("طريقة الاستخدام"), herb.usage, Icons.Filled.LocalPharmacy, Color(0xFF3E7CB1), false),
-        InfoSection("warnings", tr("التحذيرات"), herb.warnings, Icons.Filled.WarningAmber, Color(0xFFC96A12), true),
-        InfoSection("harms", tr("الأضرار المحتملة"), herb.harms, Icons.Filled.ReportProblem, Color(0xFFB0413E), false),
-        InfoSection("notes", tr("ملاحظات إضافية"), herb.notes, Icons.Filled.StickyNote2, Color(0xFF7E6BA8), false)
+        InfoSection("benefits", tr("الفوائد"), herb.benefits, Icons.Filled.Favorite, colors.accent, true),
+        InfoSection("usage", tr("طريقة الاستخدام"), herb.usage, Icons.Filled.LocalPharmacy, colors.simoStart, false),
+        InfoSection("warnings", tr("التحذيرات"), herb.warnings, Icons.Filled.WarningAmber, colors.warning, true, alert = true),
+        InfoSection("harms", tr("الأضرار المحتملة"), herb.harms, Icons.Filled.ReportProblem, colors.danger, false, alert = true),
+        InfoSection("notes", tr("ملاحظات إضافية"), herb.notes, Icons.Filled.StickyNote2, colors.simoEnd, false)
     ).filter { it.content.isNotBlank() && it.content != "—" }
 
     val pregnancyLabel = tr("الحمل والرضاعة")
     val childrenLabel = tr("الأطفال")
     val drugLabel = tr("تداخل دوائي")
-    val badges = remember(herb.warnings, herb.harms, pregnancyLabel, childrenLabel, drugLabel) {
+    val badges = remember(herb.warnings, herb.harms, pregnancyLabel, childrenLabel, drugLabel, colors) {
         val tokens = tokensOf(herb.warnings + " " + herb.harms)
         buildList {
-            if (tokens.any { it in pregnancyWords }) add(WarningBadge(pregnancyLabel, Icons.Filled.PregnantWoman, Color(0xFFB5527A)))
-            if (tokens.any { it in childrenWords }) add(WarningBadge(childrenLabel, Icons.Filled.ChildCare, Color(0xFFC96A12)))
-            if (tokens.any { it in drugWords }) add(WarningBadge(drugLabel, Icons.Filled.Medication, Color(0xFFB0413E)))
+            if (tokens.any { it in pregnancyWords }) add(WarningBadge(pregnancyLabel, Icons.Filled.PregnantWoman, colors.simoEnd))
+            if (tokens.any { it in childrenWords }) add(WarningBadge(childrenLabel, Icons.Filled.ChildCare, colors.warning))
+            if (tokens.any { it in drugWords }) add(WarningBadge(drugLabel, Icons.Filled.Medication, colors.danger))
         }
     }
 
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val headerHeight = 320.dp
+    val headerHeight = 340.dp
     val collapsePx = with(density) { (headerHeight - 110.dp).toPx() }
     val collapse by remember {
         derivedStateOf {
@@ -113,23 +138,22 @@ fun HerbDetailScreen(
     }
     val haptic = LocalHapticFeedback.current
     var showPreview by remember { mutableStateOf(false) }
-    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = herb.categoryId?.let { colors.accent } ?: colors.accent
 
     Box(Modifier.fillMaxSize()) {
         ResponsiveScreenContent(windowInfo = rememberWindowSizeInfo(), modifier = Modifier) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(bottom = 132.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
                 item(key = "header") {
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(headerHeight)
-                            .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                            .clip(RoundedCornerShape(bottomStart = Radius.lg, bottomEnd = Radius.lg))
                     ) {
                         HerbImageFill(
                             herb.imageUrl, accent,
@@ -140,15 +164,11 @@ fun HerbDetailScreen(
                                 }
                                 .then(if (!herb.imageUrl.isNullOrBlank()) Modifier.clickable { showPreview = true } else Modifier)
                         )
-                        Box(
-                            Modifier.matchParentSize().background(
-                                Brush.verticalGradient(0.40f to Color.Transparent, 1f to Color(0xF20F1A0B))
-                            )
-                        )
-                        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 20.dp)) {
-                            Text(herb.name, style = HerbNameStyle.copy(fontSize = 36.sp, lineHeight = 46.sp), color = Color.White)
+                        ImageScrim(Modifier.matchParentSize(), startFraction = 0.30f)
+                        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = Spacing.lg, vertical = Spacing.lg)) {
+                            Text(herb.name, style = HerbNameStyle.copy(fontSize = 36.sp, lineHeight = 46.sp), color = OnImage)
                             if (herb.scientificName.isNotBlank()) {
-                                Text(herb.scientificName, style = ScientificNameStyle.copy(fontSize = 15.sp), color = Color.White.copy(alpha = 0.78f))
+                                Text(herb.scientificName, style = ScientificNameStyle.copy(fontSize = 15.sp), color = OnImageMuted)
                             }
                         }
                     }
@@ -156,8 +176,8 @@ fun HerbDetailScreen(
                 if (badges.isNotEmpty()) {
                     item(key = "badges") {
                         Row(
-                            Modifier.padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Modifier.padding(horizontal = Spacing.md),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
                         ) {
                             badges.forEach { b ->
                                 Row(
@@ -176,42 +196,97 @@ fun HerbDetailScreen(
                     }
                 }
                 items(sections, key = { it.id }) { section ->
-                    CollapsibleSection(section, Modifier.padding(horizontal = 16.dp))
+                    CollapsibleSection(section, Modifier.padding(horizontal = Spacing.md))
+                }
+                if (relatedHerbs.isNotEmpty()) {
+                    item(key = "related") {
+                        Column(
+                            Modifier.padding(top = Spacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                        ) {
+                            SectionTitle(tr("أعشاب ذات صلة"), Modifier.padding(horizontal = Spacing.md))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = Spacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                            ) {
+                                items(relatedHerbs, key = { it.id }) { related ->
+                                    HerbTileCard(
+                                        herb = related,
+                                        accent = colors.accent,
+                                        onClick = { onRelatedClick(related) },
+                                        modifier = Modifier.width(150.dp).height(196.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // شريط علوي يظهر تدريجياً عند الانطواء ويحمل الأزرار دوماً.
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(surface.copy(alpha = collapse * 0.96f))
+                .background(colors.backgroundTop.copy(alpha = collapse * 0.96f))
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
-            GlassIconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("رجوع"))
+            GlassCircleButton(onClick = onBack, contentDescription = tr("رجوع")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
             }
             Text(
                 herb.name,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).graphicsLayer { alpha = collapse }
             )
-            GlassIconButton(onClick = onReportIssue) {
-                Icon(Icons.Filled.Feedback, contentDescription = tr("الإبلاغ عن خطأ بالمعلومات"))
+            GlassCircleButton(onClick = onReportIssue, contentDescription = tr("الإبلاغ عن خطأ بالمعلومات")) {
+                Icon(Icons.Filled.Feedback, contentDescription = null, modifier = Modifier.size(20.dp))
             }
-            GlassIconButton(onClick = {
-                haptic.performHapticFeedback(if (isFavorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
-                onToggleFavorite()
-            }) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = null,
-                    tint = if (isFavorite) MaterialTheme.colorScheme.error else LocalContentColor.current
+        }
+
+        GlassSurface(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = Radius.lg, topEnd = Radius.lg),
+            elevated = true
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            ) {
+                GlassCircleButton(
+                    onClick = {
+                        haptic.performHapticFeedback(if (isFavorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+                        onToggleFavorite()
+                    },
+                    contentDescription = tr("المفضلة"),
+                    size = 48.dp
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (isFavorite) colors.danger else LocalContentColor.current
+                    )
+                }
+                GlassCircleButton(
+                    onClick = { shareHerbDetail(context, herb) },
+                    contentDescription = tr("مشاركة"),
+                    size = 48.dp
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                }
+                AskSimoButton(
+                    label = tr("اسأل سيمو عن هذه العشبة"),
+                    onClick = onAskSimo,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -222,45 +297,100 @@ fun HerbDetailScreen(
     }
 }
 
+private fun shareHerbDetail(context: android.content.Context, herb: Herb) {
+    val text = buildString {
+        append(herb.name)
+        if (herb.scientificName.isNotBlank()) append(" (").append(herb.scientificName).append(")")
+        val first = herb.benefits.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        if (first != null) append("\n").append(first)
+    }
+    runCatching {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+private fun AskSimoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressScale by rememberPressScale(interaction, pressedScale = 0.97f)
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier
+            .height(48.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(Radius.md))
+            .background(colors.simoBrush, RoundedCornerShape(Radius.md))
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = OnImage, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = OnImage,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @Composable
 private fun CollapsibleSection(section: InfoSection, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
     var expanded by rememberSaveable(section.id) { mutableStateOf(section.expandedByDefault) }
     val smooth = rememberSmoothMotionAllowed()
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
     val interaction = remember { MutableInteractionSource() }
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (smooth) 2.dp else 0.dp)
+    val shape = RoundedCornerShape(Radius.md)
+    val container = if (section.alert) colors.warningContainer.copy(alpha = if (colors.isDark) 0.55f else 0.85f) else colors.cardLow.copy(alpha = 0.94f)
+    val border = if (section.alert) section.tint.copy(alpha = 0.40f) else colors.cardBorder
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(container, shape)
+            .border(BorderStroke(1.dp, border), shape)
     ) {
-        Column {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(interactionSource = interaction, indication = null) { expanded = !expanded }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(interactionSource = interaction, indication = null, role = Role.Button) { expanded = !expanded }
+                .padding(Spacing.md),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(Radius.sm)).background(section.tint.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(section.tint.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(section.icon, null, tint = section.tint, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(section.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Icon(Icons.Filled.ExpandMore, null, modifier = Modifier.rotate(rotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(section.icon, null, tint = section.tint, modifier = Modifier.size(20.dp))
             }
-            if (smooth) {
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) { SectionBody(section.content) }
-            } else if (expanded) {
-                SectionBody(section.content)
-            }
+            Spacer(Modifier.width(10.dp))
+            Text(section.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.ExpandMore, null, modifier = Modifier.rotate(rotation), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (smooth) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) { SectionBody(section.content) }
+        } else if (expanded) {
+            SectionBody(section.content)
         }
     }
 }
@@ -270,6 +400,6 @@ private fun SectionBody(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+        modifier = Modifier.padding(start = Spacing.md, end = Spacing.md, bottom = Spacing.md)
     )
 }

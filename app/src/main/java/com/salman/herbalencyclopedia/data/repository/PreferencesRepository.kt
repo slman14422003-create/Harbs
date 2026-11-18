@@ -33,24 +33,16 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "herbal_prefs")
 
-/** فاصل داخلي لتشفير أزواج (مرادف/حالة مدرَّبة) داخل قيمة نصية واحدة، لأن
- *  DataStore يخزّن Set<String> فقط دون بنية key-value متداخلة. حرف تحكم
- *  غير مرئي وشبه مستحيل ورودُه ضمن نص عربي طبيعي يكتبه المطوّر. */
 private const val AI_ENTRY_SEP = "\u241F"
 
-/** لقطة كاملة من كاش الموسوعة المحلي (راجع [PreferencesRepository.loadCachedCatalog]). */
 data class CatalogSnapshot(
     val herbs: List<Herb>,
     val categories: List<Category>,
     val blends: List<Blend>,
-    /** وقت آخر مزامنة ناجحة مع Firestore بالمللي ثانية (epoch). */
+
     val lastSyncAt: Long
 )
 
-/**
- * Stores favorite herb IDs and the dark-mode preference locally on-device
- * (kept out of Firestore since these are per-device, not account, settings).
- */
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
@@ -58,45 +50,35 @@ class PreferencesRepository(private val context: Context) {
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val FONT_SCALE = intPreferencesKey("font_scale")
+        val GLASS_LEVEL = intPreferencesKey("glass_level")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val RECENT_HERBS = stringPreferencesKey("recent_herbs")
         val HERBS_TAB = androidx.datastore.preferences.core.intPreferencesKey("herbs_tab")
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
         val TERMS_ACCEPTED = booleanPreferencesKey("terms_accepted")
-        // لغة واجهة التطبيق (ar/en) — راجع AppLanguage وSettingsScreen وميزة
-        // الترجمة التلقائية في AppViewModel.translateHerbs/translateCategories/translateBlends.
+
         val APP_LANGUAGE = stringPreferencesKey("app_language")
-        // هل شاهد المستخدم شاشة ترحيب/شروط استخدام سيمو تحديداً (منفصلة عن
-        // شاشة ترحيب التطبيق العامة أعلاه)؟ تُعرض مرة واحدة فقط عند أول
-        // فتح لسيمو بعد التثبيت — انظر SemoIntroScreen وHerbalNavGraph.
+
         val SEMO_INTRO_SEEN = booleanPreferencesKey("semo_intro_seen")
-        // إعدادات "مساعد المقارنة الذكي" (HerbAssistant) — قابلة للتعديل من
-        // أدوات المطور (AdminToolsScreen) لضبط/"تدريب" سلوك المطابقة النصية
-        // المحلية دون الحاجة لإعادة بناء التطبيق.
+
         val AI_SIMILARITY_THRESHOLD = floatPreferencesKey("ai_similarity_threshold")
         val AI_SEARCH_THRESHOLD = floatPreferencesKey("ai_search_threshold")
         val AI_EXTRA_STOPWORDS = stringSetPreferencesKey("ai_extra_stopwords")
-        // "تدريب سيمو المخصّص": مرادفات يفهمها + حالات (سؤال↔رد) يعلّمها
-        // المطوّر يدوياً من أدوات المطور، تُطبَّق حياً بلا إعادة بناء التطبيق.
+
         val AI_SYNONYMS = stringSetPreferencesKey("ai_synonyms")
         val AI_TRAINED_EXAMPLES = stringSetPreferencesKey("ai_trained_examples")
         val AI_TRAINED_THRESHOLD = floatPreferencesKey("ai_trained_threshold")
-        // "التعلّم الذاتي": حالات يتعلّمها سيمو تلقائياً من تقييمات المستخدمين
-        // (👍) على إجابات البحث الحر — منفصلة عن حالات المطوّر اليدوية أعلاه.
+
         val AI_AUTO_LEARNED_EXAMPLES = stringSetPreferencesKey("ai_auto_learned_examples")
         val AI_AUTO_LEARN_ENABLED = booleanPreferencesKey("ai_auto_learn_enabled")
-        // كاش كامل لمحتوى الموسوعة (راجع توثيق loadCachedCatalog/saveCatalogCache
-        // أسفل الملف لسبب وجود هذا الكاش المنفصل عن كاش Firestore الداخلي).
+
         val CATALOG_HERBS_JSON = stringPreferencesKey("catalog_herbs_json")
         val CATALOG_CATEGORIES_JSON = stringPreferencesKey("catalog_categories_json")
         val CATALOG_BLENDS_JSON = stringPreferencesKey("catalog_blends_json")
         val CATALOG_LAST_SYNC_AT = longPreferencesKey("catalog_last_sync_at")
         val CATALOG_VERSION = longPreferencesKey("catalog_version")
         val LEARNED_WIPE_SEEN = longPreferencesKey("semo_learned_wipe_seen")
-        // آخر رقم إصدار تحديث أظهر له التطبيق إشعار نظام بالفعل (راجع
-        // AppViewModel.checkForUpdateSilently) — يمنع إعادة إظهار نفس إشعار
-        // "تحديث متوفر" في كل مرة يُفتح فيها التطبيق طالما لم يصدر إصدار أحدث
-        // منه بعد، مع بقاء التحقق التلقائي نفسه يعمل في كل مرة كما هو مطلوب.
+
         val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
     }
 
@@ -107,20 +89,14 @@ class PreferencesRepository(private val context: Context) {
         it[Keys.FAVORITES] ?: emptySet()
     }
 
-    /** هل وافق المستخدم على شاشة الترحيب (سياسة الخصوصية + التحذير الطبي +
-     *  الشروط والأحكام)؟ تُقرأ مرة واحدة فقط عند أول تشغيل بعد التثبيت -
-     *  محفوظة محلياً على الجهاز (DataStore)، وليست جزءاً من حساب أو
-     *  Firestore، فتُمسَح فقط إذا حذف المستخدم بيانات التطبيق أو أزاله. */
     val termsAccepted: Flow<Boolean> = prefFlow {
         it[Keys.TERMS_ACCEPTED] ?: false
     }
 
-    /** هل شاهد المستخدم شاشة ترحيب/شروط استخدام سيمو من قبل؟ انظر [Keys.SEMO_INTRO_SEEN]. */
     val semoIntroSeen: Flow<Boolean> = prefFlow {
         it[Keys.SEMO_INTRO_SEEN] ?: false
     }
 
-    /** آخر الأعشاب المعروضة (الأحدث أولاً، حتى 12). */
     val recentHerbIds: Flow<List<String>> = prefFlow {
         (it[Keys.RECENT_HERBS] ?: "").split(',').filter { id -> id.isNotBlank() }
     }
@@ -132,7 +108,6 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    /** آخر تبويب مختار بشاشة الأعشاب: 0 = التصنيفات، 1 = الكل (الافتراضي). */
     val herbsTab: Flow<Int> = prefFlow { it[Keys.HERBS_TAB] ?: 1 }
 
     suspend fun setHerbsTab(tab: Int) {
@@ -143,32 +118,24 @@ class PreferencesRepository(private val context: Context) {
         it[Keys.DARK_MODE]
     }
 
-    // الافتراضي false: قبل هذا التعديل كانت الألوان الديناميكية (Material You
-    // المشتقة من خلفية الجهاز) مفعّلة افتراضياً، فتتجاوز أي لوحة ألوان يختارها
-    // المستخدم من الإعدادات بالكامل — كانت تغيير اللوحة يبدو بلا أي أثر لأن
-    // الشرط في HerbalEncyclopediaTheme يعطي أولوية لـ dynamicColor. الآن
-    // يعتمد التطبيق افتراضياً على هويته البصرية الخاصة (اللوحة المختارة)
-    // ويبقى بإمكان المستخدم تفعيل الألوان الديناميكية يدوياً إن أراد.
     val dynamicColor: Flow<Boolean> = prefFlow {
         it[Keys.USE_DYNAMIC_COLOR] ?: false
     }
 
     val fontScale: Flow<Int> = prefFlow { it[Keys.FONT_SCALE] ?: 0 }
 
+    val glassLevel: Flow<Int> = prefFlow { (it[Keys.GLASS_LEVEL] ?: 3).coerceIn(0, 4) }
+
     val themePalette: Flow<ThemePalette> = prefFlow {
         ThemePalette.fromId(it[Keys.THEME_PALETTE])
     }
 
-    /** وضع الأداء (عالي الجودة/اقتصادي) — يتحكم بالزجاج السائل والتمويه وثقل الحركات.
-     *  إذا لم يختر المستخدم شيئاً بعد، يُستخدم وضع مقترَح تلقائياً حسب قدرة
-     *  الجهاز (انظر [recommendedPerformanceMode]) بدل افتراض "أداء عالٍ" للجميع. */
     private val recommendedMode: PerformanceMode by lazy { recommendedPerformanceMode(context) }
 
     val performanceMode: Flow<PerformanceMode> = prefFlow {
         PerformanceMode.fromId(it[Keys.PERFORMANCE_MODE], fallback = recommendedMode)
     }
 
-    /** لغة واجهة التطبيق الحالية — راجع [AppLanguage] و[setAppLanguage]. */
     val appLanguage: Flow<AppLanguage> = prefFlow {
         AppLanguage.fromCode(it[Keys.APP_LANGUAGE])
     }
@@ -230,6 +197,7 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[Keys.USE_DYNAMIC_COLOR] = enabled }
     }
 
+    suspend fun setGlassLevel(level: Int) { context.dataStore.edit { it[Keys.GLASS_LEVEL] = level.coerceIn(0, 4) } }
     suspend fun setFontScale(level: Int) { context.dataStore.edit { it[Keys.FONT_SCALE] = level.coerceIn(0, 4) } }
     suspend fun setThemePalette(palette: ThemePalette) {
         context.dataStore.edit { prefs -> prefs[Keys.THEME_PALETTE] = palette.name }
@@ -240,17 +208,13 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[Keys.PERFORMANCE_MODE] = mode.name }
     }
 
-    /** يُستدعى مرة واحدة فقط عند ضغط "أوافق" في شاشة الترحيب الأولى. */
     suspend fun setTermsAccepted(accepted: Boolean) {
         context.dataStore.edit { prefs -> prefs[Keys.TERMS_ACCEPTED] = accepted }
     }
 
-    /** يُستدعى مرة واحدة فقط عند ضغط "فهمت، لنبدأ" في شاشة ترحيب سيمو الأولى. */
     suspend fun setSemoIntroSeen(seen: Boolean) {
         context.dataStore.edit { prefs -> prefs[Keys.SEMO_INTRO_SEEN] = seen }
     }
-
-    // ── إعدادات مساعد المقارنة الذكي (HerbAssistant) ────────────────────
 
     val aiSimilarityThreshold: Flow<Float> = prefFlow {
         it[Keys.AI_SIMILARITY_THRESHOLD] ?: AiConfig.defaultSimilarityThreshold.toFloat()
@@ -283,8 +247,6 @@ class PreferencesRepository(private val context: Context) {
             prefs.remove(Keys.AI_AUTO_LEARN_ENABLED)
         }
     }
-
-    // ── تدريب سيمو المخصّص: مرادفات وحالات (سؤال ← رد) يعلّمها المطوّر ───
 
     val aiSynonyms: Flow<Map<String, String>> = prefFlow { prefs ->
         (prefs[Keys.AI_SYNONYMS] ?: emptySet()).mapNotNull { entry ->
@@ -319,8 +281,6 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setAiTrainedThreshold(value: Float) {
         context.dataStore.edit { it[Keys.AI_TRAINED_THRESHOLD] = value }
     }
-
-    // ── التعلّم الذاتي: حالات يتعلّمها سيمو من تقييمات المستخدمين 👍/👎 ──
 
     val aiAutoLearnedExamples: Flow<List<TrainedExample>> = prefFlow { prefs ->
         (prefs[Keys.AI_AUTO_LEARNED_EXAMPLES] ?: emptySet()).mapNotNull { entry ->
@@ -404,11 +364,9 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    /** آخر رقم إصدار أظهر له التطبيق إشعار "تحديث متوفر" فعلياً، أو null إن لم يُظهر أي إشعار بعد. */
     suspend fun getLastNotifiedUpdateVersion(): String? =
         context.dataStore.data.first()[Keys.LAST_NOTIFIED_UPDATE_VERSION]
 
-    /** يسجّل أن إشعار "تحديث متوفر" لهذا الإصدار بالذات أُظهر بالفعل، فلا يتكرر في الفتحات التالية للتطبيق. */
     suspend fun setLastNotifiedUpdateVersion(version: String) {
         context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = version }
     }

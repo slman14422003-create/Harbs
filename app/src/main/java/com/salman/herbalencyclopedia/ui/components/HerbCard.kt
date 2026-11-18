@@ -42,9 +42,8 @@ import com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode
 import com.salman.herbalencyclopedia.ui.theme.ScientificNameStyle
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
 
-private val CardShape = RoundedCornerShape(24.dp)
+private val CardShape = RoundedCornerShape(com.salman.herbalencyclopedia.ui.theme.Radius.md)
 
-/** زر القلب بحركة نبض ولمسة اهتزاز خفيفة. */
 @Composable
 private fun FavoriteButton(isFavorite: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, onImage: Boolean = false) {
     val haptic = LocalHapticFeedback.current
@@ -72,7 +71,6 @@ private fun FavoriteButton(isFavorite: Boolean, onToggle: () -> Unit, modifier: 
     }
 }
 
-/** بطاقة صف: صورة، اسم عريض بخط Amiri، اسم علمي مائل، وشارة التصنيف الملوّنة. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HerbCard(
@@ -97,8 +95,8 @@ fun HerbCard(
             .fillMaxWidth()
             .then(if (eco) Modifier else Modifier.shadow(3.dp, CardShape, ambientColor = badgeColor.copy(alpha = 0.25f), spotColor = badgeColor.copy(alpha = 0.25f))),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -162,7 +160,6 @@ fun HerbCard(
     }
 }
 
-/** بطاقة صورة كبيرة بتدرّج سفلي يحمل الاسم — للشبكات والصفوف الأفقية. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HerbImageCard(
@@ -172,7 +169,8 @@ fun HerbImageCard(
     onToggleFavorite: (() -> Unit)?,
     modifier: Modifier = Modifier,
     accent: Color = MaterialTheme.colorScheme.primary,
-    sharedImage: Boolean = false
+    sharedImage: Boolean = false,
+    badge: String? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressScale by rememberPressScale(interactionSource, pressedScale = 0.97f)
@@ -184,23 +182,33 @@ fun HerbImageCard(
             .scale(pressScale)
             .then(if (eco) Modifier else Modifier.shadow(4.dp, CardShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))),
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardHigh,
+        border = androidx.compose.foundation.BorderStroke(1.dp, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder)
     ) {
         Box(Modifier.fillMaxSize()) {
             HerbImageFill(herb.imageUrl, accent, if (sharedImage) Modifier.herbSharedImage(herb.id) else Modifier)
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(
-                        0.45f to Color.Transparent,
-                        1f to Color(0xE60F1A0B)
-                    )
+            ImageScrim(Modifier.matchParentSize(), startFraction = 0.38f)
+            if (!badge.isNullOrBlank()) {
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = com.salman.herbalencyclopedia.ui.theme.OnImage,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(com.salman.herbalencyclopedia.ui.theme.ImageChipBackground)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
-            )
+            }
             Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
                 Text(
                     herb.name,
                     style = HerbNameStyle.copy(fontSize = 20.sp, lineHeight = 28.sp),
-                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis
+                    color = com.salman.herbalencyclopedia.ui.theme.OnImage, maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
                 if (herb.scientificName.isNotBlank()) {
                     Text(
@@ -216,7 +224,6 @@ fun HerbImageCard(
     }
 }
 
-/** صورة تملأ الحاوية، أو خلفية نباتية ملوّنة بالتصنيف إن لم توجد صورة. */
 @Composable
 fun HerbImageFill(imageUrl: String?, accent: Color, modifier: Modifier = Modifier) {
     if (imageUrl.isNullOrBlank()) {
@@ -229,20 +236,25 @@ fun HerbImageFill(imageUrl: String?, accent: Color, modifier: Modifier = Modifie
             Icon(Icons.Filled.Spa, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(48.dp))
         }
     } else {
-        AsyncImage(
-            model = imageUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            colorFilter = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-                androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                    androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
-                ) else null,
-            modifier = modifier.fillMaxSize()
-        )
+        var loading by remember(imageUrl) { mutableStateOf(true) }
+        Box(Modifier.fillMaxSize()) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onSuccess = { loading = false },
+                onError = { loading = false },
+                colorFilter = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                    androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                        androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
+                    ) else null,
+                modifier = modifier.fillMaxSize()
+            )
+            if (loading) ShimmerPlaceholder(Modifier.fillMaxSize(), androidx.compose.ui.graphics.RectangleShape)
+        }
     }
 }
 
-/** يدمج الأسطر بمسافة (وفاصلة نقطة عند الحاجة) بدل رمز "•" الغريب. */
 private fun joinSentences(parts: List<String>): String =
     parts.filter { it.isNotEmpty() }.reduceOrNull { acc, next ->
         val end = acc.last()
@@ -251,7 +263,6 @@ private fun joinSentences(parts: List<String>): String =
 
 private class BenefitsSummary(val headline: String?, val description: String)
 
-/** يزيل رموز التعداد (○ • · - ...) ويفصل العنوان (قبل أول ":") عن الوصف. */
 private fun summarizeBenefits(raw: String): BenefitsSummary {
     val bulletChars = "○●•·▪◦■□-–—*✓✔►▶ \t"
     val lines = raw.lineSequence()
@@ -269,13 +280,6 @@ private fun summarizeBenefits(raw: String): BenefitsSummary {
     }
 }
 
-/**
- * @param previewOnClick إذا كانت true وتوجد صورة فعلية، يفتح الضغط على
- * الصورة معاينة بحجم كامل الشاشة (انظر [ImagePreviewDialog]) بدل تجاهل
- * الضغطة أو تفعيل نقرة الصف كاملاً (مفيد تحديداً في شاشة تفاصيل العشبة،
- * حيث الصورة ليست جزءاً من صف قابل للنقر أصلاً). في بطاقة القائمة
- * (HerbCard) تبقى false افتراضياً لأن نقرة الصف بالكامل تفتح التفاصيل.
- */
 @Composable
 fun HerbThumbnail(
     imageUrl: String?,
@@ -283,8 +287,7 @@ fun HerbThumbnail(
     previewOnClick: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    // مربّع بزوايا مدوّرة وقصّ موحّد (Crop) بدل دائرة بإطار أبيض تختلف
-    // خلفيات صورها؛ نصف القطر يتناسب مع الحجم ليبدو متناسقاً في كل مكان.
+
     val shape = RoundedCornerShape(size * 0.30f)
     var showPreview by remember { mutableStateOf(false) }
 
@@ -307,8 +310,7 @@ fun HerbThumbnail(
             model = imageUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            // تعتيم خفيف للصور في الوضع الداكن كي لا تتنافر خلفياتها البيضاء
-            // مع الثيم، وإطار رفيع يحدّد حافة الصورة.
+
             colorFilter = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
                 androidx.compose.ui.graphics.ColorFilter.colorMatrix(
                     androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }

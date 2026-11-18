@@ -6,6 +6,14 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.salman.herbalencyclopedia.ui.components.LocalBottomBarVisibility
+import com.salman.herbalencyclopedia.ui.components.nestedScrollConnection
+import com.salman.herbalencyclopedia.ui.components.rememberBottomBarVisibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,35 +64,23 @@ fun HerbalNavGraph(
     appViewModel: AppViewModel,
     preferencesRepository: PreferencesRepository,
     navController: NavHostController = rememberNavController(),
-    /** راجع MainActivity.pendingDeepLink — حالياً القيمة الوحيدة المدعومة هي [UpdateNotifier.OPEN_SCREEN_SETTINGS] ("settings")، قادمة من الضغط على إشعار تحديث متوفر. */
+
     pendingDeepLink: String? = null,
     onDeepLinkHandled: () -> Unit = {}
 ) {
-    // قدرة جديدة: انتقالات التنقّل بين الشاشات (أدناه في NavHost) كانت
-    // الحركة الوحيدة بالتطبيق التي تتجاهل وضع الأداء ومعدّل التحديث الفعلي
-    // تماماً — بعكس كل حركة أخرى بالتطبيق (staggeredEntrance، entranceFade...
-    // راجع Animations.kt) التي تحترم [rememberSmoothMotionAllowed] بدقة. هذا
-    // بالضبط ما يجعل الحركة تبدو "متقطعة وغير متناسقة بكل الواجهات": حركات
-    // ظهور العناصر داخل الشاشة تتوقف بذكاء على جهاز ضعيف/وضع اقتصادي بينما
-    // الانتقال *بين* الشاشات نفسها يستمر يشغّل fade+slide كاملة فتتصادم
-    // الحركتان بإحساسين مختلفين تماماً في نفس اللحظة. الآن تُستخدم نفس
-    // الإشارة هنا أيضاً: تنتقل الشاشات فوراً بلا أي حركة على جهاز ضعيف أو
-    // معدّل تحديث منخفض حالياً، وتبقى نفس حركة fade+slide السلسة كما هي
-    // على الأجهزة/الحالات التي تتحمّلها فعلاً.
+
     val smoothMotionAllowed = rememberSmoothMotionAllowed()
     val uiState by appViewModel.uiState.collectAsState()
     val favoriteIds by appViewModel.favoriteIds.collectAsState()
     val webHerbsState by appViewModel.webHerbs.collectAsState()
     val darkMode by preferencesRepository.darkMode.collectAsState(initial = null)
-    // null = لم تُقرأ بعد من DataStore. نتعامل معها كـ "لم يوافق بعد" (نفس
-    // معاملة false) لتفادي أي وميض للشاشة الرئيسية قبل عرض شاشة الترحيب.
+
     val termsAccepted by preferencesRepository.termsAccepted.collectAsState(initial = null)
-    // شاشة ترحيب/شروط سيمو المنفصلة (انظر SemoIntroScreen) — initial = null
-    // (لا true ولا false) حتى لا تُخطَف بلمحة سريعة من شاشة سيمو الحقيقية
-    // قبل اكتمال قراءة القيمة الفعلية من DataStore عند أول رسم للشاشة.
+
     val semoIntroSeen by preferencesRepository.semoIntroSeen.collectAsState(initial = null)
     val dynamicColor by preferencesRepository.dynamicColor.collectAsState(initial = true)
     val fontScale by preferencesRepository.fontScale.collectAsState(initial = 0)
+    val glassLevel by preferencesRepository.glassLevel.collectAsState(initial = 3)
     val themePalette by preferencesRepository.themePalette.collectAsState(
         initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
     )
@@ -97,9 +93,7 @@ fun HerbalNavGraph(
     val updateState by appViewModel.updateState.collectAsState()
     val downloadState by appViewModel.downloadState.collectAsState()
     val updateConfig by appViewModel.updateConfigState.collectAsState()
-    // إعدادات "سيمو المساعد" — تُحمَّل من DataStore وتُطبَّق حياً على
-    // AiConfig (الكائن الذي يقرأ منه HerbAssistant مباشرة)، بحيث أي تعديل
-    // من أدوات المطور ينعكس فوراً على شاشة سيمو دون إعادة تشغيل التطبيق.
+
     val aiSimilarityThreshold by preferencesRepository.aiSimilarityThreshold.collectAsState(
         initial = AiConfig.defaultSimilarityThreshold.toFloat()
     )
@@ -112,9 +106,7 @@ fun HerbalNavGraph(
     val aiTrainedThreshold by preferencesRepository.aiTrainedThreshold.collectAsState(
         initial = AiConfig.defaultTrainedThreshold.toFloat()
     )
-    // "تعلّم سيمو الذاتي" — حالات يولّدها التطبيق تلقائياً من تقييمات
-    // المستخدمين (👍/👎) على إجابات البحث الحر في شاشة الدردشة، منفصلة عن
-    // تدريب المطوّر اليدوي أعلاه، ومحفوظة/مُطبَّقة حياً بنفس الآلية.
+
     val aiAutoLearnedExamples by preferencesRepository.aiAutoLearnedExamples.collectAsState(initial = emptyList())
     val aiAutoLearnEnabled by preferencesRepository.aiAutoLearnEnabled.collectAsState(
         initial = AiConfig.defaultAutoLearnEnabled
@@ -135,22 +127,6 @@ fun HerbalNavGraph(
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
 
-    // ═══ ملاحظة: منع لقطة الشاشة أصبح على مستوى التطبيق كاملاً ═══
-    // كان هنا سابقاً SideEffect يُفعّل FLAG_SECURE فقط أثناء شاشات الإدارة
-    // (المسارات التي تبدأ بـ"admin") ويُزيله في أي شاشة أخرى، تفادياً لوميض
-    // أسود عند العودة من مبدّل التطبيقات (راجع الشرح الكامل والتاريخ في
-    // MainActivity.onCreate). بطلب صريح من المستخدم بتعميم منع لقطة الشاشة
-    // على التطبيق بأكمله، أصبح FLAG_SECURE يُضبط مرة واحدة هناك طوال حياة
-    // النشاط. أُزيل هذا المنطق من هنا لأنه كان سيتعارض معه مباشرة: لو بقي
-    // موجوداً لكان يُلغي (clearFlags) العلَم العام في كل مرة يغادر فيها
-    // المستخدم شاشات الإدارة، فتنكشف بقية شاشات التطبيق من جديد رغم الطلب
-    // الصريح بحمايتها كلها.
-    // *** إصلاح: الضغط على إشعار "تحديث متوفر" كان يفتح الشاشة الرئيسية فقط
-    // بلا أي انتقال فعلي لشاشة الإعدادات. *** يُفعَّل فقط بعد تجاوز شاشتي
-    // البداية (Splash/Welcome) — أي بعد قبول الشروط فعلياً وبدء التنقّل
-    // الطبيعي — حتى لا يتصادم مع منطق توجيه أول تشغيل (شاشة الترحيب/الشروط
-    // لمستخدم جديد لم يوافق عليها بعد)، ثم يتنقّل لشاشة الإعدادات من أي
-    // شاشة كان المستخدم عليها لحظة الضغط على الإشعار.
     LaunchedEffect(pendingDeepLink, termsAccepted, current) {
         if (pendingDeepLink == com.salman.herbalencyclopedia.data.update.UpdateNotifier.OPEN_SCREEN_SETTINGS &&
             termsAccepted == true &&
@@ -168,16 +144,13 @@ fun HerbalNavGraph(
     val bottomNavSettingsLabel = com.salman.herbalencyclopedia.ui.util.tr("الإعدادات")
     val bottomNavItems = remember(bottomNavHomeLabel, bottomNavHerbsLabel, bottomNavFavoritesLabel, bottomNavSettingsLabel) {
         listOf(
-            OneUiNavItem(bottomNavHomeLabel, Icons.Filled.Home, Screen.Home.route),
-            OneUiNavItem(bottomNavHerbsLabel, Icons.Filled.MenuBook, Screen.AllHerbs.route),
-            OneUiNavItem(bottomNavFavoritesLabel, Icons.Filled.Favorite, Screen.Favorites.route),
-            OneUiNavItem(bottomNavSettingsLabel, Icons.Filled.Settings, Screen.Settings.route)
+            OneUiNavItem(bottomNavHomeLabel, Icons.Outlined.Home, Screen.Home.route, Icons.Filled.Home),
+            OneUiNavItem(bottomNavHerbsLabel, Icons.Outlined.MenuBook, Screen.AllHerbs.route, Icons.Filled.MenuBook),
+            OneUiNavItem(bottomNavFavoritesLabel, Icons.Outlined.FavoriteBorder, Screen.Favorites.route, Icons.Filled.Favorite),
+            OneUiNavItem(bottomNavSettingsLabel, Icons.Outlined.Settings, Screen.Settings.route, Icons.Filled.Settings)
         )
     }
-    // محرك اكتشاف الشاشة يقرر نمط التنقّل: شريط عائم سفلي بالإبهام على
-    // جوال (COMPACT)، وشريط جانبي ثابت على تابلت/نافذة عريضة
-    // (MEDIUM/EXPANDED) بدل تمديد نفس الشريط السفلي بعرض الشاشة كاملاً —
-    // وهو ما كان يحدث سابقاً بلا أي تمييز بين الحجمين.
+
     val windowInfo = rememberWindowSizeInfo()
     val onNavItemClick: (OneUiNavItem) -> Unit = { item ->
         navController.navigate(item.route) {
@@ -186,33 +159,20 @@ fun HerbalNavGraph(
         }
     }
     val showNav = current in topRoutes
-    // حالة "الزجاج الحقيقي" (انظر GlassBackdrop.kt): مشتركة بين خلفية
-    // الشاشة (AmbientBackground أدناه، المصدر) والشريطين العائمين العلوي/
-    // السفلي (المستهلكان، عبر LocalGlassBackdrop.current داخل OneUiBars.kt)
-    // كي يريا فعلياً نفس المحتوى الحيّ خلفهما بدل تدرّج تقريبي ثابت.
+
     val glassBackdrop = remember { GlassBackdropState() }
-    // ارتفاع الشريط العائم السفلي الفعلي (مقاساً بعد الرسم، وليس ثابتاً
-    // مفترَضاً) — يُستخدم كهامش سفلي لحاوية NavHost فقط، بينما تبقى خلفية
-    // AmbientBackground ممتدة كامل الشاشة خلف الشريط نفسه. هذا بالضبط ما
-    // يسمح للشريط بأن يطفو فوق امتداد حقيقي لخلفية التطبيق بدل التوقّف
-    // عندها (وهو ما كان يحدث سابقاً عندما كان الشريط في فتحة bottomBar
-    // الخاصة بـScaffold، والتي تحجز مساحتها الخاصة فتفصل الخلفية عنه تماماً).
+
     var navBarHeightPx by remember { mutableStateOf(0) }
+    val bottomBarVisibility = rememberBottomBarVisibility()
+    val bottomBarConnection = remember(bottomBarVisibility) { bottomBarVisibility.nestedScrollConnection() }
+    LaunchedEffect(current) { bottomBarVisibility.show() }
 
     Scaffold(
-        // كل شاشة تدير حواف نظامها بنفسها: GlassTopBar/TopAppBar يتكفّل بشريط
-        // الحالة العلوي. الشريط السفلي لم يعد يُمرَّر عبر فتحة bottomBar هنا
-        // (انظر التعليق أعلاه)؛ يُرسم بدلاً من ذلك كطبقة عائمة فوق نفس صندوق
-        // المحتوى أدناه. لو ترك Scaffold الخارجي هنا القيمة الافتراضية
-        // (safeDrawing) لحجز مساحة إضافية لنفس الحواف، تظهر فجوة مزدوجة
-        // أعلى/أسفل كل شاشة — وعلى شاشة البداية تحديداً كانت تقطع التدرّج
-        // اللوني قبل أن يصل لحواف الشاشة فعلياً.
+
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { inner ->
         Row(Modifier.padding(inner).fillMaxSize()) {
-            // على تابلت/نافذة عريضة: شريط جانبي ثابت بجوار المحتوى بدل
-            // شريط سفلي عائم يمتد بعرض الشاشة كاملاً بعيداً عن متناول
-            // الإبهام في تلك الحالة.
+
             if (showNav && windowInfo.useNavigationRail) {
                 OneUiNavigationRail(
                     items = bottomNavItems,
@@ -223,27 +183,18 @@ fun HerbalNavGraph(
         Box(Modifier.weight(1f).fillMaxSize()) {
           val floatingBarActive = showNav && !windowInfo.useNavigationRail
           val navBarHeightDp = with(androidx.compose.ui.platform.LocalDensity.current) { navBarHeightPx.toDp() }
-          // مزوَّدة هنا (فوق AmbientBackground والشريط العائم معاً) كي يقرأ
-          // كلا الشريطين (العلوي داخل شاشات NavHost، والسفلي أدناه) نفس
-          // حالة الخلفية الحيّة الواحدة.
+
           CompositionLocalProvider(
               LocalGlassBackdrop provides glassBackdrop,
-              // القيمة الحقيقية (لا صفر) تُزوَّد فقط هنا؛ أي شاشة تحتها
-              // تقرأها لتحجز نفس المساحة كهامش سفلي *داخل* قائمتها القابلة
-              // للتمرير (contentPadding) بدل هامش خارجي على NavHost كاملاً
-              // كما كان سابقاً — الفرق الجوهري: NavHost نفسه صار يمتد كامل
-              // الارتفاع خلف الشريط فعلياً (انظر أدناه)، فتظهر نهاية أي
-              // قائمة فعلياً خلف الزجاج أثناء التمرير نفسه بدل توقّفها قبل
-              // تلك المنطقة بمسافة ثابتة وكأن خلف الشريط صورة خلفية منفصلة.
-              LocalBottomBarInset provides if (floatingBarActive) navBarHeightDp else 0.dp
+
+              LocalBottomBarInset provides if (floatingBarActive) navBarHeightDp else 0.dp,
+              LocalBottomBarVisibility provides bottomBarVisibility
           ) {
             com.salman.herbalencyclopedia.ui.components.AmbientBackground(
                 modifier = Modifier.glassBackdropSource(glassBackdrop)
             )
-            // بلا أي هامش سفلي هنا الآن (قارن بالتعليق أعلاه): NavHost يملأ
-            // كامل الصندوق حتى خلف الشريط العائم تماماً، وكل شاشة تتكفّل هي
-            // بحجز نفس [navBarHeightDp] كـcontentPadding داخل قائمتها.
-            androidx.compose.animation.SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+
+            androidx.compose.animation.SharedTransitionLayout(modifier = Modifier.fillMaxSize().nestedScroll(bottomBarConnection)) {
             CompositionLocalProvider(LocalSharedTransitionScope provides this) {
             NavHost(
                 navController = navController,
@@ -330,7 +281,10 @@ fun HerbalNavGraph(
                             onAdminClick = { navController.navigate(Screen.Admin.route) },
                             onSemoClick = { navController.navigate(Screen.SemoAssistant.route) },
                             onBlendsClick = { navController.navigate(Screen.Blends.route) },
-                            onSupportClick = { navController.navigate(Screen.Support.route) }
+                            onSupportClick = { navController.navigate(Screen.Support.route) },
+                            onToggleFavorite = appViewModel::toggleFavorite,
+                            onCategoryClick = { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id, c.name)) },
+                            onViewAllRecent = { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }
                         )
                     }
                 }
@@ -360,7 +314,7 @@ fun HerbalNavGraph(
                     }
                 }
                 composable(Screen.Favorites.route) { ProvideNavScope { FavoritesScreen(uiState.herbs.filter { it.id in favoriteIds }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) } }
-                composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, updateState, downloadState, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { ctx -> appViewModel.checkForUpdate(ctx) }, { ctx, info -> appViewModel.downloadUpdate(ctx, info) }, { ctx -> appViewModel.installUpdate(ctx) }, { ctx -> appViewModel.cancelDownload(ctx) }) }
+                composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, updateState, downloadState, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { ctx -> appViewModel.checkForUpdate(ctx) }, { ctx, info -> appViewModel.downloadUpdate(ctx, info) }, { ctx -> appViewModel.installUpdate(ctx) }, { ctx -> appViewModel.cancelDownload(ctx) }, { navController.navigate(Screen.Favorites.route) }, { navController.navigate(Screen.SemoAssistant.route) }, { appViewModel.clearFavorites() }, glassLevel, { scope.launch { preferencesRepository.setGlassLevel(it) } }) }
                 composable(Screen.Search.route) {
                     SearchScreen(
                         herbs = uiState.herbs,
@@ -375,10 +329,7 @@ fun HerbalNavGraph(
                     )
                 }
                 composable(Screen.SemoAssistant.route) {
-                    // أول فتح لسيمو فقط: تُعرض شاشة الترحيب/الشروط الخاصة به
-                    // قبل أي محادثة فعلية (انظر SemoIntroScreen وتوثيق
-                    // semoIntroSeen أعلاه). null = لم تُقرأ القيمة بعد، فلا
-                    // نعرض أي شيء لحظياً تفادياً لومضة شاشة خاطئة.
+
                     if (semoIntroSeen == false) {
                         com.salman.herbalencyclopedia.ui.screens.semo.SemoIntroScreen(
                             onAccept = { scope.launch { preferencesRepository.setSemoIntroSeen(true) } }
@@ -389,25 +340,17 @@ fun HerbalNavGraph(
                             blends = uiState.blends,
                             onBack = { navController.popBackStack() },
                             onAutoLearnedExamplesChange = { list -> scope.launch { preferencesRepository.setAiAutoLearnedExamples(list) } },
-                            // مزامنة بين الأجهزة: يرفع نفس الحالة المحفوظة محلياً
-                            // للتو إلى Firestore (👍 = صوت إيجابي/إنشاء، 👎 = صوت
-                            // سلبي) عبر AppViewModel — انظر توثيق SemoAssistantScreen
-                            // وAppViewModel.contributeSemoLearning/demoteSemoLearning.
+
                             onFeedbackRecorded = { question, answer, helpful ->
                                 if (helpful) appViewModel.contributeSemoLearning(question, answer)
                                 else appViewModel.demoteSemoLearning(question)
                             },
-                            // معرفة الإنترنت: أعشاب تعلّمها سيمو + إشعارات تعلّم/سؤال بلا جواب.
+
                             webHerbs = webHerbsState,
                             onWebHerbLearned = { appViewModel.contributeWebHerb(it) },
                             onUnanswered = { appViewModel.logUnansweredQuestion(it) },
                             onOpenHerb = { id -> navController.navigate(Screen.HerbDetail.createRoute(id)) }
-                            // ملاحظة: لا حاجة لتمرير إعدادات الوضع الذكي عبر
-                            // صراحة — SemoAssistantScreen يقرأها مباشرة من
-                            // AiConfig الحي (نفس الكائن المُحدَّث أعلاه في
-                            // LaunchedEffect)، تماماً كبقية إعدادات AiConfig
-                            // الأخرى التي لا تُمرَّر كمعاملات صريحة (العتبات
-                            // المحلية، المرادفات...).
+
                         )
                     }
                 }
@@ -447,7 +390,16 @@ fun HerbalNavGraph(
                     ProvideNavScope {
                         uiState.herbs.firstOrNull { it.id == e.arguments?.getString("herbId") }?.let { h ->
                             LaunchedEffect(h.id) { preferencesRepository.addRecentHerb(h.id) }
-                            HerbDetailScreen(h, h.id in favoriteIds, { navController.popBackStack() }, { appViewModel.toggleFavorite(h.id) }, { navController.navigate(Screen.SendFeedback.createRoute("herb", h.id, h.name)) })
+                            HerbDetailScreen(
+                                herb = h,
+                                isFavorite = h.id in favoriteIds,
+                                onBack = { navController.popBackStack() },
+                                onToggleFavorite = { appViewModel.toggleFavorite(h.id) },
+                                onReportIssue = { navController.navigate(Screen.SendFeedback.createRoute("herb", h.id, h.name)) },
+                                relatedHerbs = uiState.herbs.filter { it.id != h.id && !h.categoryId.isNullOrBlank() && it.categoryId == h.categoryId }.take(12),
+                                onRelatedClick = { r -> navController.navigate(Screen.HerbDetail.createRoute(r.id)) },
+                                onAskSimo = { navController.navigate(Screen.SemoAssistant.route) }
+                            )
                         }
                     }
                 }
@@ -523,9 +475,7 @@ fun HerbalNavGraph(
                         )
                     }
                 }
-                // ── شاشتان مستقلتان لـ"الحالات المدرَّبة" و"تعلّم سيمو الذاتي"،
-                // كانتا مدمجتين ضمن AdminTools أعلاه (راجع توثيق onOpenTrainedCases/
-                // onOpenSemoLearning في AdminToolsScreen.kt). ──
+
                 composable(Screen.AdminTrainedCases.route) {
                     if (appViewModel.isAdmin) {
                         com.salman.herbalencyclopedia.ui.screens.tools.SemoTrainedCasesScreen(
@@ -584,7 +534,6 @@ fun HerbalNavGraph(
                 }
                 composable(Screen.AdminEdit.route, arguments=listOf(navArgument("herbId"){type=NavType.StringType})) { e -> if (appViewModel.isAdmin) { val id=e.arguments?.getString("herbId"); val existing=uiState.herbs.firstOrNull {it.id==id}; AdminEditHerbScreen(existing, uiState.categories, {navController.popBackStack()}, {h,cb->if(existing==null) appViewModel.addHerb(h,cb) else appViewModel.updateHerb(h,cb)}) } }
 
-                // ── الخلطات (Blends) ──────────────────────────────────
                 composable(Screen.Blends.route) {
                     BlendsScreen(
                         blends = uiState.blends,
@@ -617,7 +566,6 @@ fun HerbalNavGraph(
                     }
                 }
 
-                // ── ملاحظات المستخدمين (Feedback) ─────────────────────
                 composable(
                     Screen.SendFeedback.route,
                     arguments = listOf(
@@ -662,16 +610,13 @@ fun HerbalNavGraph(
             }
             }
             }
-            // الشريط العائم السفلي: يُرسم هنا فوق نفس صندوق AmbientBackground/
-            // NavHost أعلاه (لا في فتحة bottomBar الخاصة بـScaffold) كي يطفو
-            // فوق امتداد حقيقي لخلفية التطبيق قابل للتمويه الفعلي خلفه (انظر
-            // GlassBackdrop.kt)، وليقيس ارتفاعه الفعلي عبر onSizeChanged بدل
-            // ثابت مفترَض.
+
             if (floatingBarActive) {
                 OneUiFloatingNavBar(
                     items = bottomNavItems,
                     currentRoute = current,
                     onItemClick = onNavItemClick,
+                    visible = bottomBarVisibility.visible,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .onSizeChanged { navBarHeightPx = it.height }

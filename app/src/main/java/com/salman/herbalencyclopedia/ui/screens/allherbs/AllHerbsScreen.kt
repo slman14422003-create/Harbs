@@ -17,6 +17,24 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SearchOff
+import com.salman.herbalencyclopedia.ui.theme.LocalAppColors
+import com.salman.herbalencyclopedia.ui.theme.Radius
+import com.salman.herbalencyclopedia.ui.theme.Spacing
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -61,7 +79,6 @@ import java.text.Collator
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** قيمة خاصة لشريحة "بدون تصنيف" في صف التصفية. */
 private const val NONE_FILTER = "__none__"
 
 private const val TAB_CATEGORIES = 0
@@ -97,12 +114,19 @@ fun AllHerbsScreen(
     val counts = remember(herbs) { herbs.groupingBy { it.categoryId.orEmpty() }.eachCount() }
     val uncategorizedCount = remember(herbs, categoryById) { herbs.count { it.categoryId.isNullOrBlank() || it.categoryId !in categoryById } }
 
-    val filtered = remember(sorted, filterId, categoryById) {
-        when (filterId) {
-            null -> sorted
-            NONE_FILTER -> sorted.filter { it.categoryId.isNullOrBlank() || it.categoryId !in categoryById }
-            else -> sorted.filter { it.categoryId == filterId }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var newestFirst by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val uiPrefs = remember { context.getSharedPreferences("herbs_ui", android.content.Context.MODE_PRIVATE) }
+    var gridMode by remember { mutableStateOf(uiPrefs.getBoolean("grid", false)) }
+    val ordered = remember(sorted, herbs, newestFirst) { if (newestFirst) herbs.reversed() else sorted }
+    val filtered = remember(ordered, filterId, categoryById, favoritesOnly, favoriteIds) {
+        val byCategory = when (filterId) {
+            null -> ordered
+            NONE_FILTER -> ordered.filter { it.categoryId.isNullOrBlank() || it.categoryId !in categoryById }
+            else -> ordered.filter { it.categoryId == filterId }
         }
+        if (favoritesOnly) byCategory.filter { it.id in favoriteIds } else byCategory
     }
 
     val hits by produceState<List<SearchHit<Herb>>?>(null, trimmed, filtered, pagerState.currentPage) {
@@ -146,6 +170,18 @@ fun AllHerbsScreen(
                         )
                         animated
                     } else 0f
+                    GlassIconButton(
+                        onClick = {
+                            gridMode = !gridMode
+                            uiPrefs.edit().putBoolean("grid", gridMode).apply()
+                        },
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            if (gridMode) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = if (gridMode) tr("عرض قائمة") else tr("عرض شبكي")
+                        )
+                    }
                     GlassIconButton(onClick = onRefresh, enabled = !isRefreshing) {
                         Icon(
                             Icons.Filled.Refresh,
@@ -163,22 +199,30 @@ fun AllHerbsScreen(
             modifier = Modifier.padding(padding).fillMaxSize()
         ) {
             Column(Modifier.fillMaxSize()) {
+                val appColors = LocalAppColors.current
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = appColors.accent) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = tr("مسح البحث"))
+                            }
+                        }
+                    },
                     placeholder = {
                         Text(if (pagerState.currentPage == TAB_ALL) tr("ابحث في الأعشاب") else tr("ابحث في التصنيفات"))
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(Radius.md),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        focusedContainerColor = appColors.cardLow,
+                        unfocusedContainerColor = appColors.cardLow,
+                        unfocusedBorderColor = appColors.cardBorder,
+                        focusedBorderColor = appColors.accent.copy(alpha = 0.7f)
                     ),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.xs)
                 )
                 HerbsTabBar(
                     pagerState = pagerState,
@@ -222,7 +266,13 @@ fun AllHerbsScreen(
                                 onFilter = { filterId = it },
                                 favoriteIds = favoriteIds,
                                 onHerbClick = onHerbClick,
-                                onToggleFavorite = onToggleFavorite
+                                onToggleFavorite = onToggleFavorite,
+                                favoritesOnly = favoritesOnly,
+                                onFavoritesOnly = { favoritesOnly = it },
+                                newestFirst = newestFirst,
+                                onNewestFirst = { newestFirst = it },
+                                gridMode = gridMode,
+                                onClearSearch = { query = "" }
                             )
                         }
                     }
@@ -241,7 +291,7 @@ private fun HerbsTabBar(pagerState: PagerState, labels: List<String>, onSelect: 
             .padding(horizontal = 16.dp)
             .height(46.dp)
             .clip(RoundedCornerShape(23.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(LocalAppColors.current.cardLow)
     ) {
         val tabWidth = maxWidth / labels.size
         Box(
@@ -251,7 +301,7 @@ private fun HerbsTabBar(pagerState: PagerState, labels: List<String>, onSelect: 
                 .fillMaxHeight()
                 .padding(4.dp)
                 .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.primaryContainer)
+                .background(LocalAppColors.current.accent.copy(alpha = 0.20f))
         )
         Row(Modifier.fillMaxSize()) {
             labels.forEachIndexed { i, label ->
@@ -270,7 +320,7 @@ private fun HerbsTabBar(pagerState: PagerState, labels: List<String>, onSelect: 
                         label,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (selected) LocalAppColors.current.accent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -338,6 +388,14 @@ private fun firstLetter(name: String): String {
     }
 }
 
+private sealed interface HerbEntry {
+    val letter: String
+
+    data class Header(override val letter: String) : HerbEntry
+
+    data class Item(override val letter: String, val herb: Herb) : HerbEntry
+}
+
 @Composable
 private fun AllTab(
     herbsEmpty: Boolean,
@@ -356,115 +414,322 @@ private fun AllTab(
     onFilter: (String?) -> Unit,
     favoriteIds: Set<String>,
     onHerbClick: (Herb) -> Unit,
-    onToggleFavorite: (String) -> Unit
+    onToggleFavorite: (String) -> Unit,
+    favoritesOnly: Boolean,
+    onFavoritesOnly: (Boolean) -> Unit,
+    newestFirst: Boolean,
+    onNewestFirst: (Boolean) -> Unit,
+    gridMode: Boolean,
+    onClearSearch: () -> Unit
 ) {
+    val appColors = LocalAppColors.current
     Column(Modifier.fillMaxSize()) {
         if (!herbsEmpty) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = Spacing.md),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                 modifier = Modifier.padding(bottom = 4.dp)
             ) {
                 item(key = "chip-all") {
-                    FilterChip(
-                        selected = filterId == null,
-                        onClick = { onFilter(null) },
-                        label = { Text(tr("الكل")) },
-                        shape = RoundedCornerShape(50)
+                    AppChip(
+                        label = tr("الكل"),
+                        selected = filterId == null && !favoritesOnly && !newestFirst,
+                        onClick = {
+                            onFilter(null)
+                            onFavoritesOnly(false)
+                            onNewestFirst(false)
+                        }
+                    )
+                }
+                item(key = "chip-favorites") {
+                    AppChip(
+                        label = tr("المفضلة"),
+                        selected = favoritesOnly,
+                        icon = Icons.Filled.Favorite,
+                        tint = appColors.danger,
+                        onClick = { onFavoritesOnly(!favoritesOnly) }
+                    )
+                }
+                item(key = "chip-newest") {
+                    AppChip(
+                        label = tr("الأحدث"),
+                        selected = newestFirst,
+                        icon = Icons.Filled.Schedule,
+                        tint = appColors.warning,
+                        onClick = { onNewestFirst(!newestFirst) }
                     )
                 }
                 items(categories, key = { "chip-${it.id}" }) { c ->
-                    val accent = categoryAccent(c)
-                    FilterChip(
+                    AppChip(
+                        label = c.name,
                         selected = filterId == c.id,
-                        onClick = { onFilter(if (filterId == c.id) null else c.id) },
-                        label = { Text(c.name) },
-                        shape = RoundedCornerShape(50),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accent.copy(alpha = 0.22f),
-                            selectedLabelColor = accent
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true, selected = filterId == c.id,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                            selectedBorderColor = accent.copy(alpha = 0.6f)
-                        )
+                        icon = categoryIcon(c),
+                        tint = categoryAccent(c),
+                        onClick = { onFilter(if (filterId == c.id) null else c.id) }
                     )
                 }
                 if (uncategorizedCount > 0) {
                     item(key = "chip-none") {
-                        FilterChip(
+                        AppChip(
+                            label = uncategorizedLabel,
                             selected = filterId == NONE_FILTER,
-                            onClick = { onFilter(if (filterId == NONE_FILTER) null else NONE_FILTER) },
-                            label = { Text(uncategorizedLabel) },
-                            shape = RoundedCornerShape(50)
+                            tint = UncategorizedAccent,
+                            onClick = { onFilter(if (filterId == NONE_FILTER) null else NONE_FILTER) }
                         )
                     }
                 }
             }
         }
+        fun badgeFor(h: Herb): Pair<String, androidx.compose.ui.graphics.Color> {
+            val c = h.categoryId?.let { categoryById[it] }
+            return if (c == null) uncategorizedLabel to UncategorizedAccent else c.name to categoryAccent(c)
+        }
         when {
             herbsEmpty && trimmed.isEmpty() -> EmptyView(message = tr("لا توجد أعشاب"), modifier = Modifier.fillMaxSize())
             currentHitsLoading -> Box(Modifier.fillMaxSize())
-            currentHitsEmpty -> EmptyView(message = tr("لا توجد نتائج لـ \"$trimmed\""), modifier = Modifier.fillMaxSize())
+            currentHitsEmpty -> EmptyState(
+                title = tr("لا توجد نتائج"),
+                message = tr("لا توجد نتائج لـ \"$trimmed\""),
+                icon = Icons.Filled.SearchOff,
+                actionLabel = tr("مسح البحث"),
+                onAction = onClearSearch
+            )
+            trimmed.isEmpty() && filtered.isEmpty() && favoritesOnly -> EmptyState(
+                title = tr("مفضلتك فارغة"),
+                message = tr("اضغط على القلب في أي عشبة لتجدها هنا بسرعة"),
+                icon = Icons.Filled.Favorite,
+                actionLabel = tr("الكل"),
+                onAction = { onFavoritesOnly(false) }
+            )
             trimmed.isEmpty() && filtered.isEmpty() -> EmptyView(message = tr("لا توجد أعشاب في هذا التصنيف بعد"), modifier = Modifier.fillMaxSize())
-            else -> {
-                fun badgeFor(h: Herb): Pair<String, androidx.compose.ui.graphics.Color> {
-                    val c = h.categoryId?.let { categoryById[it] }
-                    return if (c == null) uncategorizedLabel to UncategorizedAccent else c.name to categoryAccent(c)
+            trimmed.isEmpty() -> BrowseHerbs(
+                filtered = filtered,
+                alphabetical = !newestFirst,
+                gridMode = gridMode,
+                favoriteIds = favoriteIds,
+                badgeFor = { badgeFor(it) },
+                onHerbClick = onHerbClick,
+                onToggleFavorite = onToggleFavorite
+            )
+            else -> LazyColumn(
+                contentPadding = PaddingValues(start = Spacing.md, top = Spacing.xs, end = Spacing.md, bottom = Spacing.md + LocalBottomBarInset.current),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(matches, key = { "m-${it.id}" }) { herb ->
+                    val (label, color) = badgeFor(herb)
+                    HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }, badge = label, badgeColor = color)
                 }
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp + LocalBottomBarInset.current),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (trimmed.isEmpty()) {
-                        var lastLetter = ""
-                        filtered.forEachIndexed { index, herb ->
-                            val letter = firstLetter(herb.name)
-                            if (letter != lastLetter) {
-                                lastLetter = letter
-                                item(key = "letter-$letter") {
-                                    Text(
-                                        letter,
-                                        fontFamily = DisplayFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 22.sp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(start = 6.dp, top = 6.dp)
-                                    )
-                                }
-                            }
-                            item(key = herb.id) {
-                                val (label, color) = badgeFor(herb)
-                                HerbCard(
-                                    herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) },
-                                    modifier = Modifier.animateItem().staggeredEntrance(index, stepMillis = 25L, maxDelayMillis = 200L),
-                                    badge = label, badgeColor = color
-                                )
-                            }
-                        }
-                    } else {
-                        items(matches, key = { "m-${it.id}" }) { herb ->
-                            val (label, color) = badgeFor(herb)
-                            HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }, badge = label, badgeColor = color)
-                        }
-                        if (suggestions.isNotEmpty()) {
-                            item(key = "suggestions-header") {
-                                Text(
-                                    text = suggestionsTitle,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                                )
-                            }
-                            items(suggestions, key = { "s-${it.id}" }) { herb ->
-                                val (label, color) = badgeFor(herb)
-                                HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }, badge = label, badgeColor = color, sharedImage = false)
-                            }
+                if (suggestions.isNotEmpty()) {
+                    item(key = "suggestions-header") {
+                        Text(
+                            text = suggestionsTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                        )
+                    }
+                    items(suggestions, key = { "s-${it.id}" }) { herb ->
+                        val (label, color) = badgeFor(herb)
+                        HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }, badge = label, badgeColor = color, sharedImage = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseHerbs(
+    filtered: List<Herb>,
+    alphabetical: Boolean,
+    gridMode: Boolean,
+    favoriteIds: Set<String>,
+    badgeFor: (Herb) -> Pair<String, androidx.compose.ui.graphics.Color>,
+    onHerbClick: (Herb) -> Unit,
+    onToggleFavorite: (String) -> Unit
+) {
+    val entries = remember(filtered, alphabetical) {
+        buildList<HerbEntry> {
+            var last = ""
+            filtered.forEach { herb ->
+                if (alphabetical) {
+                    val letter = firstLetter(herb.name)
+                    if (letter != last) {
+                        last = letter
+                        add(HerbEntry.Header(letter))
+                    }
+                    add(HerbEntry.Item(letter, herb))
+                } else {
+                    add(HerbEntry.Item("", herb))
+                }
+            }
+        }
+    }
+    val letters = remember(entries) { entries.filterIsInstance<HerbEntry.Header>().map { it.letter } }
+    val letterIndex = remember(entries) {
+        val map = HashMap<String, Int>()
+        entries.forEachIndexed { i, e -> if (e is HerbEntry.Header) map[e.letter] = i }
+        map
+    }
+    val showIndex = alphabetical && letters.size >= 5 && filtered.size >= 12
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val currentLetter by remember(entries, gridMode) {
+        derivedStateOf {
+            val i = if (gridMode) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+            entries.getOrNull(i)?.letter.orEmpty()
+        }
+    }
+    val endPadding = if (showIndex) Spacing.md + 22.dp else Spacing.md
+    val bottomPadding = Spacing.md + LocalBottomBarInset.current
+
+    Box(Modifier.fillMaxSize()) {
+        if (gridMode) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = Spacing.md, top = Spacing.xs, end = endPadding, bottom = bottomPadding),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                gridItems(
+                    entries,
+                    key = { e -> when (e) { is HerbEntry.Header -> "letter-${e.letter}"; is HerbEntry.Item -> e.herb.id } },
+                    span = { e -> if (e is HerbEntry.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+                    contentType = { e -> if (e is HerbEntry.Header) 0 else 1 }
+                ) { entry ->
+                    when (entry) {
+                        is HerbEntry.Header -> LetterHeader(entry.letter)
+                        is HerbEntry.Item -> {
+                            val (label, color) = badgeFor(entry.herb)
+                            HerbImageCard(
+                                herb = entry.herb,
+                                isFavorite = entry.herb.id in favoriteIds,
+                                onClick = { onHerbClick(entry.herb) },
+                                onToggleFavorite = { onToggleFavorite(entry.herb.id) },
+                                modifier = Modifier.height(210.dp).animateItem(),
+                                accent = color,
+                                sharedImage = true,
+                                badge = label
+                            )
                         }
                     }
                 }
             }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = Spacing.md, top = Spacing.xs, end = endPadding, bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(
+                    entries,
+                    key = { e -> when (e) { is HerbEntry.Header -> "letter-${e.letter}"; is HerbEntry.Item -> e.herb.id } },
+                    contentType = { e -> if (e is HerbEntry.Header) 0 else 1 }
+                ) { entry ->
+                    when (entry) {
+                        is HerbEntry.Header -> LetterHeader(entry.letter)
+                        is HerbEntry.Item -> {
+                            val (label, color) = badgeFor(entry.herb)
+                            HerbCard(
+                                entry.herb,
+                                entry.herb.id in favoriteIds,
+                                { onHerbClick(entry.herb) },
+                                { onToggleFavorite(entry.herb.id) },
+                                modifier = Modifier.animateItem(),
+                                badge = label,
+                                badgeColor = color
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (showIndex) {
+            AlphabetIndex(
+                letters = letters,
+                current = currentLetter,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp, bottom = LocalBottomBarInset.current),
+                onPick = { letter ->
+                    letterIndex[letter]?.let { target ->
+                        scope.launch {
+                            if (gridMode) gridState.scrollToItem(target) else listState.scrollToItem(target)
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LetterHeader(letter: String) {
+    Text(
+        letter,
+        fontFamily = DisplayFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        color = LocalAppColors.current.accent,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp)
+    )
+}
+
+@Composable
+private fun AlphabetIndex(
+    letters: List<String>,
+    current: String,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val haptic = LocalHapticFeedback.current
+    var heightPx by remember { mutableStateOf(1) }
+    var lastPicked by remember { mutableStateOf("") }
+    fun pick(y: Float) {
+        if (letters.isEmpty()) return
+        val index = ((y / heightPx.coerceAtLeast(1)) * letters.size).toInt().coerceIn(0, letters.size - 1)
+        val letter = letters[index]
+        if (letter != lastPicked) {
+            lastPicked = letter
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onPick(letter)
+        }
+    }
+    Column(
+        modifier
+            .width(20.dp)
+            .clip(RoundedCornerShape(50))
+            .background(colors.cardLow.copy(alpha = 0.72f))
+            .onSizeChanged { heightPx = it.height }
+            .pointerInput(letters) {
+                detectTapGestures { offset -> pick(offset.y) }
+            }
+            .pointerInput(letters) {
+                detectVerticalDragGestures(
+                    onDragStart = { offset -> pick(offset.y) },
+                    onVerticalDrag = { change, _ -> pick(change.position.y) }
+                )
+            }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        letters.forEach { letter ->
+            val selected = letter == current
+            Text(
+                letter,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.graphicsLayer {
+                    val scale = if (selected) 1.35f else 1f
+                    scaleX = scale
+                    scaleY = scale
+                }
+            )
         }
     }
 }

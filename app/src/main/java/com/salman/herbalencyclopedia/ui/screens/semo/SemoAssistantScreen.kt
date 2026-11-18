@@ -88,11 +88,6 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_ATTACHED = 3
 
-/**
- * عبارات "سيمو يفكّر" المعروضة كفقاعة حقيقية (لا مجرد نقاط متحرّكة) قبل
- * البحث الفعلي في الموسوعة — انظر [HerbAssistant.needsThinking] وsendMessage
- * أدناه. عشوائية الاختيار حتى لا تتكرر نفس الجملة بالضبط في كل مرة.
- */
 private val thinkingPhrasePool = listOf(
     "أممم، حسناً، دعني أفكر وأبحث في الموسوعة 🌿",
     "لحظة، سأبحث في بيانات الموسوعة عن أفضل إجابة لك 🔎",
@@ -100,24 +95,13 @@ private val thinkingPhrasePool = listOf(
     "طيب، سأبحث بعمق في الموسوعة قبل أن أجيبك 🔎"
 )
 
-/**
- * [learnable] = هل هذا الرد ناتج عن بحث حر فعلي (وليس ترحيباً/شكراً/حالة
- * مدرَّبة مسبقاً)؟ في هذه الحالة فقط تُعرض أزرار تقييم 👍/👎 تحت الفقاعة،
- * وتقييم المستخدم هو ما يغذّي "تعلّم سيمو الذاتي" (انظر [HerbAssistant.recordFeedback]).
- * [feedback] = null قبل أي تقييم، true بعد 👍، false بعد 👎 (لإخفاء الأزرار
- * واستبدالها برسالة تأكيد قصيرة بعد أول تقييم).
- */
 private data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val sourceQuestion: String = "",
     val learnable: Boolean = false,
     val feedback: Boolean? = null,
-    // ── فقاعة "أفكّر وأبحث" المؤقتة (انظر sendMessage): تُعرض فور استلام
-    // سؤال يحتاج بحثاً فعلياً ([HerbAssistant.needsThinking])، بنفس مُعرِّف
-    // [id] الذي يُستبدَل محتواه لاحقاً بالإجابة الحقيقية بمجرد جهوزها —
-    // بدل إضافة فقاعة جديدة منفصلة، فيبدو الأمر كأن سيمو "أكمل تفكيره" في
-    // نفس الفقاعة لا أنه أرسل رسالتين. ──
+
     val isPlaceholder: Boolean = false,
     val sources: List<SourceRef> = emptyList(),
     val fullText: String? = null,
@@ -128,41 +112,18 @@ private data class ChatMessage(
     val id: Long = System.nanoTime()
 )
 
-/**
- * سيمو — واجهة دردشة ذكاء اصطناعي كاملة الشاشة، وليست "شاشة مقارنة".
- * الدردشة هي الواجهة الأساسية دائماً: يمكن سؤال سيمو عن أي عشبة موجودة في
- * الموسوعة مباشرة بذكر اسمها في السؤال، دون أي حاجة لاختيار شيء مسبقاً.
- * إرفاق عشبة أو أكثر (اختياري تماماً، عبر زر "إرفاق" في الأعلى) يفيد فقط
- * في تضييق نطاق الإجابة على أعشاب بعينها؛ أما "المقارنة" المنظّمة بين أكثر
- * من عشبة فلا تحدث إطلاقاً إلا إذا طلبها المستخدم صراحة — إما بإرفاق
- * عشبتين أو أكثر، أو بذكر اسمَي عشبتين معاً في نص السؤال نفسه (مثل: "قارن
- * بين الزنجبيل والقرفة"). لا يوجد أي شرط لإضافة عشبتين لتفعيل الدردشة.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SemoAssistantScreen(
     herbs: List<Herb>,
     onBack: () -> Unit,
-    // ── توسيع "صلاحيات" سيمو ليشمل كل الموسوعة: يمرَّر هنا حيّاً من
-    // UiState.blends (نفس مصدر شاشة الخلطات)، فيدخل ضمن نطاق البحث الحر
-    // العام تلقائياً — دون أي تأثير على منطق مقارنة الأعشاب المحدَّدة، الذي
-    // يبقى كما هو تماماً. ──
+
     blends: List<Blend> = emptyList(),
-    // ── تعلّم سيمو الذاتي: قائمة الحالات المتعلَّمة تُمرَّر حيّة من
-    // DataStore عبر HerbalNavGraph، وأي تقييم 👍/👎 هنا يُحدّثها فوراً عبر
-    // onAutoLearnedExamplesChange لتُحفظ وتُطبَّق في كل محادثة قادمة محلياً
-    // على هذا الجهاز. ──
+
     onAutoLearnedExamplesChange: (List<TrainedExample>) -> Unit = {},
-    // ── مزامنة التعلّم بين الأجهزة: يُستدعى بنفس لحظة التقييم (helpful=true
-    // بعد 👍، false بعد 👎) بجانب onAutoLearnedExamplesChange أعلاه، منفصلاً
-    // عمداً عنه — الحفظ المحلي عبر onAutoLearnedExamplesChange مضمون
-    // ومستقل دوماً حتى بلا إنترنت، بينما هذا الاستدعاء يرفع نفس الحالة
-    // (fire-and-forget) إلى مجموعة "semo_learned" المشتركة على Firestore
-    // (انظر AppViewModel.contributeSemoLearning/demoteSemoLearning) كي
-    // تستفيد منها بقية الأجهزة دون تعلّمها من الصفر. ──
+
     onFeedbackRecorded: (question: String, answer: String, helpful: Boolean) -> Unit = { _, _, _ -> },
-    // ── معرفة الإنترنت: أعشاب/أسماء بديلة تعلّمها سيمو سابقاً (تُدمَج بالموسوعة محلياً)، وإشعارات
-    // تعلّم عشبة جديدة أو سؤال بلا جواب (تُرفَع لـFirestore عبر AppViewModel). ──
+
     webHerbs: List<WebHerb> = emptyList(),
     onWebHerbLearned: (WebHerb) -> Unit = {},
     onUnanswered: (String) -> Unit = {},
@@ -183,13 +144,6 @@ fun SemoAssistantScreen(
     var inputText by remember { mutableStateOf("") }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
-    // ── ذاكرة المحادثة: آخر عشبة/أعشاب كانت "محور تركيز" الحديث فعلياً
-    // (سواء عبر إرفاق يدوي أو ذكر اسم صريح في السؤال). تُستخدم لاحقاً في
-    // sendMessage عندما يسأل المستخدم سؤال متابعة واضح (انظر
-    // [HerbAssistant.isFollowUpQuestion]) دون تكرار اسم العشبة، فيبقى سيمو
-    // "متذكّراً" موضوع الحديث بدل السقوط في بحث عام بكل الموسوعة فقط لأن
-    // الاسم لم يُكرَّر. تُصفَّر تلقائياً حين ينتقل الحديث فعلياً لسؤال عام
-    // جديد لا علاقة له بالعشبة السابقة (انظر منطق التحديث في sendMessage).
     var focusHerbs by remember { mutableStateOf<List<Herb>>(emptyList()) }
 
     fun sendMessage(raw: String) {
@@ -208,12 +162,6 @@ fun SemoAssistantScreen(
         scope.launch(failureHandler) {
             delay((400L..750L).random())
 
-            // ── "أفكّر قبل أن أجيب": بنفس شروط `if` الأولى التي يستخدمها
-            // [HerbAssistant.answerDetailed] لتمييز الردود الفورية الجاهزة
-            // (ترحيب/شكر/حالة مدرَّبة) عن الأسئلة التي تحتاج بحثاً فعلياً —
-            // فقط النوع الثاني يستحق فقاعة "دعني أفكر وأبحث" قبل الإجابة،
-            // تماماً كما يوضّح مساعد جيد خطته قبل تنفيذها بدل إجابة تظهر
-            // فجأة بلا سياق.
             val showThinkingBubble = withContext(Dispatchers.Default) {
                 HerbAssistant.needsThinking(question)
             }
@@ -294,10 +242,7 @@ fun SemoAssistantScreen(
     fun rateMessage(messageId: Long, helpful: Boolean) {
         val target = messages.firstOrNull { it.id == messageId } ?: return
         scope.launch {
-            // نفس السبب أعلاه: [HerbAssistant.recordFeedback] يعيد تحليل نص
-            // السؤال والرد الحاليين لمطابقتهما مع الحالات المتعلَّمة سابقاً —
-            // حساب أخف من [answerDetailed] لكنه يبقى تحليل نص، فيُفضَّل عدم
-            // تنفيذه على خيط الواجهة كذلك.
+
             val updated = withContext(Dispatchers.Default) {
                 HerbAssistant.recordFeedback(target.sourceQuestion, target.text, helpful)
             }
@@ -368,7 +313,7 @@ fun SemoAssistantScreen(
                 .fillMaxSize()
                 .imePadding()
         ) {
-            // شريط الأعشاب المرفقة: اختياري بالكامل، يظهر فقط عند وجود إرفاق
+
             AnimatedVisibility(visible = attached.isNotEmpty()) {
                 LazyRow(
                     modifier = Modifier
@@ -387,11 +332,6 @@ fun SemoAssistantScreen(
                 }
             }
 
-            // ── مؤشر "ذاكرة المحادثة": يظهر فقط حين لا يوجد إرفاق يدوي (ذاك
-            // يظهر أصلاً في الشريط أعلاه) وتوجد فعلاً عشبة/أعشاب محفوظة من
-            // سؤال سابق يستخدمها سيمو تلقائياً للمتابعة (انظر focusHerbs في
-            // sendMessage) — حتى يفهم المستخدم لماذا أجاب سيمو عن عشبة لم
-            // يذكرها في آخر سؤال، ويملك خياراً صريحاً لمسح هذا التركيز.
             AnimatedVisibility(visible = attached.isEmpty() && focusHerbs.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -438,13 +378,6 @@ fun SemoAssistantScreen(
                         }
                     }
 
-                    // زر "السكرول للأسفل" لم يكن موجوداً أصلاً: عند التمرير
-                    // لأعلى لقراءة رسائل قديمة في محادثة طويلة، لا توجد أي
-                    // وسيلة للعودة السريعة لآخر رسالة سوى السحب اليدوي حتى
-                    // النهاية. يظهر الآن فقط عندما يكون آخر عنصر في القائمة
-                    // غير ظاهر فعلياً على الشاشة (المستخدم مبتعد عن الأسفل)،
-                    // ويختفي تلقائياً بمجرد الوصول لآخر رسالة — بدل زر ثابت
-                    // دائم الظهور بلا فائدة حين تكون المحادثة قصيرة أصلاً.
                     val totalItems by remember { derivedStateOf { chatListState.layoutInfo.totalItemsCount } }
                     val lastVisibleIndex by remember {
                         derivedStateOf { chatListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -693,18 +626,18 @@ private fun ChatBubble(
                     Modifier
                         .widthIn(max = 300.dp)
                         .clip(bubbleShape)
-                        .background(Brush.linearGradient(listOf(primary, lerp(primary, tertiary, 0.55f))))
+                        .background(com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.simoBrush)
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Text(display, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
+                    Text(display, color = com.salman.herbalencyclopedia.ui.theme.OnImage, style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
                 Surface(
                     shape = bubbleShape,
-                    color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.tertiaryContainer, 0.45f).copy(alpha = 0.95f),
+                    color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardHigh.copy(alpha = 0.94f),
                     border = BorderStroke(
                         1.dp,
-                        Brush.linearGradient(listOf(primary.copy(alpha = 0.5f), Color.Transparent, tertiary.copy(alpha = 0.3f)))
+                        Brush.linearGradient(listOf(com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder))
                     ),
                     modifier = Modifier.widthIn(max = 300.dp).animateContentSize(tween(220))
                 ) {
@@ -873,10 +806,10 @@ private fun TypingBubble(modifier: Modifier = Modifier) {
         Spacer(Modifier.width(8.dp))
         Surface(
             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+            color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardHigh.copy(alpha = 0.94f),
             border = BorderStroke(
                 1.dp,
-                Brush.linearGradient(listOf(primary.copy(alpha = 0.5f), Color.Transparent, tertiary.copy(alpha = 0.3f)))
+                Brush.linearGradient(listOf(com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder))
             )
         ) {
             Box(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) { WaveDots() }
@@ -892,15 +825,12 @@ internal fun AssistantAvatar(size: androidx.compose.ui.unit.Dp) {
 private fun buildChatShareText(messages: List<ChatMessage>): String = buildString {
     appendLine("محادثة مع سيمو المساعد")
     appendLine()
-    // نستبعد فقاعة "أفكّر وأبحث" المؤقتة إن كانت ما تزال معروضة لحظة
-    // المشاركة (نادر) — نصّها انتقالي فقط ولا معنى لتضمينه في نسخة محفوظة
-    // من المحادثة.
+
     messages.filterNot { it.isPlaceholder }.forEach { m ->
         appendLine(if (m.isUser) "أنت: ${m.text}" else "سيمو: ${m.text}")
         appendLine()
     }
 }
-
 
 private val quickQuestions = listOf(
     "ما الأعشاب المهدئة؟",
@@ -918,10 +848,11 @@ private fun QuickQuestionRow(onPick: (String) -> Unit) {
         modifier = Modifier.padding(bottom = 6.dp)
     ) {
         items(quickQuestions) { q ->
-            AssistChip(
-                onClick = { onPick(q) },
-                label = { Text(tr(q), style = MaterialTheme.typography.labelMedium) },
-                shape = RoundedCornerShape(50)
+            com.salman.herbalencyclopedia.ui.components.AppChip(
+                label = tr(q),
+                icon = Icons.Filled.AutoAwesome,
+                tint = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.simoStart,
+                onClick = { onPick(q) }
             )
         }
     }
@@ -933,8 +864,8 @@ private fun MiniHerbCard(name: String, section: String, imageUrl: String?, onCli
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardHigh,
+        border = BorderStroke(1.dp, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder)
     ) {
         Row(
             Modifier.padding(6.dp),
