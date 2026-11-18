@@ -469,8 +469,8 @@ private fun SettingsRow(
     title: String,
     subtitle: String?,
     value: String?,
-    danger: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    danger: Boolean = false
 ) {
     val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
     Row(
