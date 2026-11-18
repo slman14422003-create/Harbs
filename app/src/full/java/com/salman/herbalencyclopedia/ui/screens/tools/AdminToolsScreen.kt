@@ -484,42 +484,127 @@ private fun MaintenanceModeCard(
     onSave: (Boolean, String, (Boolean, String?) -> Unit) -> Unit,
     notify: (Boolean, String?) -> Unit
 ) {
+    val colors = LocalAppColors.current
     var draftEnabled by remember(enabled) { mutableStateOf(enabled) }
     var draftMessage by remember(message) { mutableStateOf(message) }
     var saving by remember { mutableStateOf(false) }
     val msgSaved = tr("تم حفظ إعدادات الصيانة")
-
-    AdminCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    val dirty = draftEnabled != enabled || draftMessage.trim() != message.trim()
+    val tone by androidx.compose.animation.animateColorAsState(
+        if (draftEnabled) colors.warning else colors.accent,
+        label = "maintenanceTone"
+    )
+    val shape = RoundedCornerShape(Radius.md)
+    GlassSurface(
+        Modifier.fillMaxWidth(),
+        shape,
+        borderColor = tone.copy(alpha = if (draftEnabled) 0.55f else 0.20f)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(tone.copy(alpha = if (draftEnabled) 0.16f else 0.04f), androidx.compose.ui.graphics.Color.Transparent)
+                    )
+                )
+                .padding(Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(tone.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Construction, null, tint = tone, modifier = Modifier.size(26.dp))
+                }
+                Spacer(Modifier.width(Spacing.sm))
                 Column(Modifier.weight(1f)) {
-                    Text(tr("تفعيل وضع الصيانة (نسخة public فقط)"), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                     Text(
-                        tr("عند التفعيل تُحجب نسخة المستخدم العادي كاملة برسالة أدناه؛ نسخة الأدمن (هذه) تبقى تعمل دوماً."),
+                        tr("تفعيل وضع الصيانة (نسخة public فقط)"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                    )
+                    Text(
+                        if (draftEnabled) tr("فعّال: المستخدمون يرون رسالة الصيانة الآن") else tr("متوقف: التطبيق يعمل بشكل طبيعي"),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tone
                     )
                 }
-                Switch(checked = draftEnabled, onCheckedChange = { draftEnabled = it })
+                Switch(
+                    checked = draftEnabled,
+                    onCheckedChange = { draftEnabled = it },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = tone,
+                        checkedThumbColor = MaterialTheme.colorScheme.surface
+                    )
+                )
             }
-            OutlinedTextField(
-                value = draftMessage,
-                onValueChange = { draftMessage = it },
-                label = { Text(tr("رسالة الصيانة")) },
-                placeholder = { Text(tr("نعمل على تحسين التطبيق حالياً، عودوا خلال وقت قصير.")) },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth()
+            Text(
+                tr("عند التفعيل تُحجب نسخة المستخدم العادي كاملة برسالة أدناه؛ نسخة الأدمن (هذه) تبقى تعمل دوماً."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            TextButton(
-                enabled = !saving,
+            androidx.compose.animation.AnimatedVisibility(
+                visible = draftEnabled,
+                enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    OutlinedTextField(
+                        value = draftMessage,
+                        onValueChange = { draftMessage = it },
+                        label = { Text(tr("رسالة الصيانة")) },
+                        placeholder = { Text(tr("نعمل على تحسين التطبيق حالياً، عودوا خلال وقت قصير.")) },
+                        minLines = 2,
+                        shape = RoundedCornerShape(Radius.sm),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        tr("معاينة ما سيراه المستخدم"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(Radius.sm))
+                            .background(tone.copy(alpha = 0.10f))
+                            .padding(Spacing.md),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Construction, null, tint = tone, modifier = Modifier.size(32.dp))
+                        Text(
+                            draftMessage.ifBlank { tr("نعمل على تحسين التطبيق حالياً، عودوا خلال وقت قصير.") },
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
+            }
+            Button(
+                enabled = !saving && dirty,
                 onClick = {
                     saving = true
                     onSave(draftEnabled, draftMessage.trim()) { ok, msg ->
                         saving = false
                         notify(ok, msg ?: if (ok) msgSaved else null)
                     }
+                },
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = tone, contentColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                if (saving) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.surface)
+                    Spacer(Modifier.width(8.dp))
                 }
-            ) { Text(if (saving) tr("جارٍ الحفظ...") else tr("حفظ")) }
+                Text(
+                    if (saving) tr("جارٍ الحفظ...") else tr("حفظ التغييرات"),
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                )
+            }
         }
     }
 }

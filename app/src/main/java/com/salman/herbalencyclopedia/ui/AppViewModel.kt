@@ -143,15 +143,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
 
-
-        if (!BuildConfig.HAS_ADMIN) {
-            viewModelScope.launch {
-                runCatching {
-                    val uid = container.authRepository.ensureAnonymousUid()
-                    uid?.let { container.deviceStatsRepository.pingDevice(it, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) }
-                }
-            }
-        }
+        pingDeviceIfDue()
 
         if (BuildConfig.FLAVOR == "public") {
             viewModelScope.launch {
@@ -746,17 +738,42 @@ private suspend fun syncCatalogFromServer(
 
     private var lastDevicePingAt = 0L
 
+    private var pingFailureReported = false
+
     fun pingDeviceIfDue() {
         if (BuildConfig.HAS_ADMIN) return
         val now = System.currentTimeMillis()
         if (now - lastDevicePingAt < 30 * 60 * 1000L) return
         lastDevicePingAt = now
         viewModelScope.launch {
-            val ok = runCatching {
-                val uid = container.authRepository.ensureAnonymousUid() ?: error("no uid")
+            var stage = "auth"
+            val result = runCatching {
+                var uid = container.authRepository.ensureAnonymousUid()
+                if (uid == null) {
+                    kotlinx.coroutines.delay(1500)
+                    uid = container.authRepository.ensureAnonymousUid()
+                }
+                if (uid == null) error("anonymous sign-in returned no uid")
+                stage = "firestore"
                 container.deviceStatsRepository.pingDevice(uid, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
             }
-            if (ok.isFailure) lastDevicePingAt = 0L
+            val failure = result.exceptionOrNull()
+            if (failure != null) {
+                lastDevicePingAt = 0L
+                if (!pingFailureReported) {
+                    pingFailureReported = true
+                    runCatching {
+                        container.crashLogRepository.report(
+                            RuntimeException("device ping failed at " + stage + ": " + failure.javaClass.simpleName + ": " + (failure.message ?: ""), failure),
+                            BuildConfig.VERSION_NAME,
+                            BuildConfig.VERSION_CODE,
+                            BuildConfig.FLAVOR,
+                            Build.MODEL ?: "",
+                            Build.VERSION.RELEASE ?: ""
+                        )
+                    }
+                }
+            }
         }
     }
 
