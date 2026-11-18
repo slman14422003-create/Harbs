@@ -36,6 +36,9 @@ class AuthRepository(
 ) {
     val currentUser get() = auth.currentUser
 
+    @Volatile
+    var lastAnonymousError: String? = null
+
     /** لا يوجد أدمن في هذه النسخة إطلاقاً. */
     val isAdmin: Boolean
         get() = false
@@ -55,8 +58,11 @@ class AuthRepository(
     suspend fun ensureAnonymousUid(): String? {
         auth.currentUser?.uid?.let { return it }
         return try {
+            lastAnonymousError = null
             auth.signInAnonymously().await().user?.uid
         } catch (e: Exception) {
+            val code = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+            lastAnonymousError = listOfNotNull(code, e.javaClass.simpleName, e.message).joinToString(" | ").take(300)
             null
         }
     }

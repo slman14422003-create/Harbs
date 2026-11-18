@@ -753,7 +753,7 @@ private suspend fun syncCatalogFromServer(
                     kotlinx.coroutines.delay(1500)
                     uid = container.authRepository.ensureAnonymousUid()
                 }
-                if (uid == null) error("anonymous sign-in returned no uid")
+                if (uid == null) error("anonymous sign-in returned no uid: " + (container.authRepository.lastAnonymousError ?: "no error captured"))
                 stage = "firestore"
                 container.deviceStatsRepository.pingDevice(uid, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
             }
