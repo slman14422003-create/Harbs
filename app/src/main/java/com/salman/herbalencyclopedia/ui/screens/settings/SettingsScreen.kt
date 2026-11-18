@@ -305,7 +305,6 @@ fun SettingsScreen(
                                 title = tClear,
                                 subtitle = null,
                                 value = null,
-                                danger = true,
                                 onClick = { confirmClear = true }
                             )
                         }
@@ -469,10 +468,10 @@ private fun SettingsRow(
     title: String,
     subtitle: String?,
     value: String?,
-    onClick: () -> Unit,
-    danger: Boolean = false
+    onClick: () -> Unit
 ) {
     val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
+    val danger = tint == colors.danger
     Row(
         Modifier
             .fillMaxWidth()
