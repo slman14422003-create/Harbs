@@ -320,7 +320,7 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                     contentPadding = PaddingValues(vertical = 2.dp)
                                 ) {
-                                    items(categories, key = { it.id }) { c ->
+                                    items(categories, key = { it.id }, contentType = { "chip" }) { c ->
                                         AppChip(
                                             label = c.name,
                                             icon = categoryIcon(c),
@@ -589,6 +589,7 @@ private fun HerbOfTheDayCard(
     val context = LocalContext.current
     val shape = RoundedCornerShape(Radius.lg)
     val benefit = remember(herb.benefits) { oneLineBenefit(herb.benefits) }
+    val highQuality = LocalPerformanceMode.current.isHighQuality
     val glow = if (LocalPerformanceMode.current.isHighQuality) {
         Modifier.shadow(22.dp, shape, ambientColor = accent.copy(alpha = 0.55f), spotColor = accent.copy(alpha = 0.55f))
     } else Modifier
@@ -608,8 +609,10 @@ private fun HerbOfTheDayCard(
                         .graphicsLayer {
                             scaleX = 1.15f
                             scaleY = 1.15f
-                            val limit = size.height * 0.07f
-                            translationY = (parallax() * 0.15f).coerceIn(-limit, limit)
+                            if (highQuality) {
+                                val limit = size.height * 0.07f
+                                translationY = (parallax() * 0.15f).coerceIn(-limit, limit)
+                            }
                         }
                 )
                 ImageScrim(Modifier.matchParentSize(), startFraction = 0.18f)
@@ -739,7 +742,7 @@ private fun HerbSection(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            items(herbs, key = { it.id }) { herb ->
+            items(herbs, key = { it.id }, contentType = { "herb" }) { herb ->
                 val category = herb.categoryId?.let { categoryById[it] }
                 HerbTileCard(
                     herb = herb,

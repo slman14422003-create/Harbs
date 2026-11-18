@@ -170,6 +170,12 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/LICENSE*"
+            excludes += "/META-INF/NOTICE*"
+            excludes += "/META-INF/INDEX.LIST"
+            excludes += "/META-INF/*.version"
+            excludes += "/DebugProbesKt.bin"
+            excludes += "/kotlin-tooling-metadata.json"
         }
     }
 }
@@ -183,6 +189,7 @@ dependencies {
     // android-37 متاحًا فعليًا.
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
     implementation(composeBom)
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     androidTestImplementation(composeBom)
 
     implementation("androidx.compose.ui:ui")

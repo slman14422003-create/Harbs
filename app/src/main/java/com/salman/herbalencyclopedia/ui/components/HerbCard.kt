@@ -237,6 +237,12 @@ fun HerbImageFill(imageUrl: String?, accent: Color, modifier: Modifier = Modifie
         }
     } else {
         var loading by remember(imageUrl) { mutableStateOf(true) }
+        val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val dimFilter = remember(darkTheme) {
+            if (darkTheme) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
+            ) else null
+        }
         Box(Modifier.fillMaxSize()) {
             AsyncImage(
                 model = imageUrl,
@@ -244,10 +250,7 @@ fun HerbImageFill(imageUrl: String?, accent: Color, modifier: Modifier = Modifie
                 contentScale = ContentScale.Crop,
                 onSuccess = { loading = false },
                 onError = { loading = false },
-                colorFilter = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-                    androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                        androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
-                    ) else null,
+                colorFilter = dimFilter,
                 modifier = modifier.fillMaxSize()
             )
             if (loading) ShimmerPlaceholder(Modifier.fillMaxSize(), androidx.compose.ui.graphics.RectangleShape)
