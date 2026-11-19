@@ -293,9 +293,15 @@ private suspend fun syncCatalogFromServer(
         )
 
         herbsProgressApplied = 0f
+        val syncStartedAt = android.os.SystemClock.elapsedRealtime()
         if (!BuildConfig.HAS_ADMIN) {
             val cdn = withTimeoutOrNull(25_000L) {
                 com.salman.herbalencyclopedia.data.remote.CatalogCdn.fetch(container.appContext, _rawHerbs.value.isNotEmpty())
+            }
+            if (cdn == null) {
+                com.salman.herbalencyclopedia.data.remote.FetchLog.add(container.appContext, com.salman.herbalencyclopedia.data.remote.FetchLog.Source.GITHUB, false, "انتهت مهلة جلب جيتهاب", "لم يكتمل الجلب خلال 25 ثانية، سيتم التحويل إلى فايربيس")
+            } else if (cdn is com.salman.herbalencyclopedia.data.remote.CatalogCdn.Result.Failed) {
+                com.salman.herbalencyclopedia.data.remote.FetchLog.add(container.appContext, com.salman.herbalencyclopedia.data.remote.FetchLog.Source.GITHUB, false, "فشل جلب جيتهاب من كل الروابط", "راجع الإدخالات السابقة لمعرفة سبب كل رابط، سيتم التحويل إلى فايربيس")
             }
             if (cdn is com.salman.herbalencyclopedia.data.remote.CatalogCdn.Result.Updated) {
                 _rawCategories.value = cdn.data.categories
@@ -321,6 +327,7 @@ private suspend fun syncCatalogFromServer(
             val localVersion = runCatching { container.preferencesRepository.getCatalogVersion() }.getOrNull()
             val fresh = System.currentTimeMillis() - cachedSyncAt < CATALOG_FORCE_REFRESH_MS
             if (localVersion != null && localVersion == remoteVersion && fresh) {
+                com.salman.herbalencyclopedia.data.remote.FetchLog.add(container.appContext, com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE, true, "مزامنة الكتالوج: لا تغيير", "version = $remoteVersion · استخدام النسخة المحفوظة")
                 _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
                 _uiState.value = _uiState.value.copy(isLoading = false, error = null)
                 return
@@ -389,6 +396,16 @@ private suspend fun syncCatalogFromServer(
                     if (remoteVersion != null) container.preferencesRepository.setCatalogVersion(remoteVersion)
                 }
             }
+            com.salman.herbalencyclopedia.data.remote.FetchLog.add(
+                container.appContext,
+                com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE,
+                true,
+                "مزامنة الكتالوج من فايربيس",
+                "أعشاب ${finalHerbs.size} · تصنيفات ${finalCategories.size} · خلطات ${finalBlends.size}" +
+                    " · version = $remoteVersion · " + (android.os.SystemClock.elapsedRealtime() - syncStartedAt) + "ms" +
+                    (if (fromServer) " · من الخادم" else " · من الكاش أو الخادم") +
+                    (blendsError?.let { "\nتعذّر جلب الخلطات: " + com.salman.herbalencyclopedia.data.remote.FetchDiagnostics.describeThrowable(it) } ?: "")
+            )
             _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
             _uiState.value = _uiState.value.copy(isLoading = false, error = null)
             if (blends == null) scheduleBlendsRetry()
@@ -396,6 +413,15 @@ private suspend fun syncCatalogFromServer(
         }
 
         val hasLocalData = _rawHerbs.value.isNotEmpty()
+        com.salman.herbalencyclopedia.data.remote.FetchLog.add(
+            container.appContext,
+            com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE,
+            false,
+            "فشلت مزامنة الكتالوج من فايربيس",
+            (lastError?.let { com.salman.herbalencyclopedia.data.remote.FetchDiagnostics.describeThrowable(it) } ?: "انتهت المهلة دون رد من الخادم") +
+                "\n" + (android.os.SystemClock.elapsedRealtime() - syncStartedAt) + "ms" +
+                (if (hasLocalData) " · يتم عرض البيانات المحفوظة" else " · لا توجد بيانات محفوظة")
+        )
         val message = lastError?.let { HerbRepository.describeError(it) }
             ?: "تعذّر الاتصال بالخادم خلال مدة معقولة. تحقق من اتصال الإنترنت وحاول مرة أخرى."
         _syncProgress.value = _syncProgress.value.copy(failed = !hasLocalData)

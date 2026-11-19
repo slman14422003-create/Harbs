@@ -13,16 +13,20 @@ import java.net.URL
 
 object CatalogCdn {
     const val OWNER = "slx23m14422003-gif"
-    const val REPO = "Harbs"
+    const val REPO = "Harbs-"
     const val BRANCH = "main"
     const val FILE = "harbs-backup.json"
 
-    private const val MAX_BYTES = 30 * 1024 * 1024
+    internal const val MAX_BYTES = 30 * 1024 * 1024
 
-    private val urls = listOf(
-        "https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH/$FILE",
-        "https://cdn.jsdelivr.net/gh/$OWNER/$REPO@$BRANCH/$FILE"
-    )
+    private val fileNames = listOf(FILE, "harbs-backup.Json")
+
+    internal val urls = fileNames.flatMap { name ->
+        listOf(
+            "https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH/$name",
+            "https://cdn.jsdelivr.net/gh/$OWNER/$REPO@$BRANCH/$name"
+        )
+    }
 
     class CatalogData(
         val categories: List<Category>,
@@ -37,17 +41,45 @@ object CatalogCdn {
     }
 
     suspend fun fetch(context: Context, hasLocalData: Boolean): Result = withContext(Dispatchers.IO) {
-        val prefs = context.applicationContext.getSharedPreferences("catalog_cdn", Context.MODE_PRIVATE)
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences("catalog_cdn", Context.MODE_PRIVATE)
         for (url in urls) {
+            val label = FetchDiagnostics.sourceLabel(url)
             val etagKey = "etag:" + url
             val sentEtag = if (hasLocalData) prefs.getString(etagKey, null) else null
-            val outcome = runCatching { request(url, sentEtag) }.getOrNull() ?: continue
+            val started = System.currentTimeMillis()
+            val outcome = try {
+                request(url, sentEtag)
+            } catch (e: Exception) {
+                FetchLog.add(appContext, FetchLog.Source.GITHUB, false, "$label — فشل الاتصال", url + "\n" + FetchDiagnostics.describeThrowable(e))
+                continue
+            }
+            val ms = System.currentTimeMillis() - started
             when {
-                outcome.code == 304 && hasLocalData -> return@withContext Result.NotModified
+                outcome.code == 304 && hasLocalData -> {
+                    FetchLog.add(appContext, FetchLog.Source.GITHUB, true, "$label — لم يتغير الملف (304)", url + "\n" + ms + "ms")
+                    return@withContext Result.NotModified
+                }
                 outcome.code == 200 && outcome.body != null -> {
-                    val data = runCatching { parse(outcome.body) }.getOrNull() ?: continue
+                    val data = try {
+                        parse(outcome.body)
+                    } catch (e: Exception) {
+                        FetchLog.add(appContext, FetchLog.Source.GITHUB, false, "$label — تعذّر قراءة محتوى الملف", url + "\n" + FetchDiagnostics.describeThrowable(e))
+                        continue
+                    }
                     if (outcome.etag != null) prefs.edit().putString(etagKey, outcome.etag).apply()
+                    FetchLog.add(
+                        appContext,
+                        FetchLog.Source.GITHUB,
+                        true,
+                        "$label — تم جلب الملف",
+                        url + "\n" + ms + "ms · أعشاب " + data.herbs.size + " · تصنيفات " + data.categories.size + " · خلطات " + data.blends.size
+                    )
                     return@withContext Result.Updated(data)
+                }
+                else -> {
+                    val reason = if (outcome.code == 200) "الملف أكبر من الحد المسموح" else FetchDiagnostics.httpReason(outcome.code)
+                    FetchLog.add(appContext, FetchLog.Source.GITHUB, false, "$label — HTTP ${outcome.code}", url + "\n" + reason)
                 }
             }
         }
@@ -79,7 +111,7 @@ object CatalogCdn {
         }
     }
 
-    private fun parse(json: String): CatalogData {
+    internal fun parse(json: String): CatalogData {
         val root = JSONObject(json)
         val categories = root.optJSONArray("categories").objects().mapNotNull { o ->
             val id = o.optString("id")

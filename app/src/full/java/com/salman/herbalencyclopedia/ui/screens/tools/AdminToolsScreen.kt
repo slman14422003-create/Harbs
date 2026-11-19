@@ -34,6 +34,8 @@ import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.TrainedExample
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.remote.FetchDiagnostics
+import com.salman.herbalencyclopedia.data.remote.FetchLog
 import com.salman.herbalencyclopedia.data.model.UnansweredQuestion
 import com.salman.herbalencyclopedia.data.model.WebHerb
 import kotlinx.coroutines.launch
@@ -108,6 +110,7 @@ fun AdminToolsScreen(
     val msgCategoryDeleted = tr("تم حذف التصنيف")
     val msgCategoryUpdated = tr("تم تعديل التصنيف")
     val msgDataRefreshing = tr("جاري تحديث البيانات")
+    val msgFetchLogCopied = tr("تم نسخ السجل")
     val strBackupTitle = tr("نسخة موسوعة الأعشاب")
     val strAppShareText = tr("موسوعة الأعشاب الطبية")
     val strShareChooserTitle = tr("مشاركة")
@@ -126,6 +129,27 @@ fun AdminToolsScreen(
             onRestoreBackup(json) { ok, msg -> notify(ok, msg ?: if (ok) msgBackupRestored else null) }
         } else {
             notify(false, msgFileReadFailed)
+        }
+    }
+    val fetchEntries by FetchLog.entries.collectAsState()
+    var checking by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FetchLog.load(context) }
+    }
+    fun runFetchCheck(kind: String) {
+        if (checking != null) return
+        checking = kind
+        scope.launch {
+            val result = try {
+                when (kind) {
+                    "github" -> FetchDiagnostics.checkGithub(context)
+                    "firebase" -> FetchDiagnostics.checkFirebase(context)
+                    else -> FetchDiagnostics.checkBoth(context)
+                }
+            } finally {
+                checking = null
+            }
+            notify(result.ok, result.summary)
         }
     }
     LaunchedEffect(Unit) {
@@ -193,6 +217,30 @@ fun AdminToolsScreen(
             item { AdminButton(Icons.Filled.TableChart, "تصدير CSV", "تصدير جميع الأعشاب كملف نصي CSV", { shareFile(context, "herbs.csv", "text/csv", csvText(herbs), "herbs.csv") }) }
             item { AdminButton(Icons.Filled.Share, "مشاركة التطبيق", "فتح مشاركة النظام", { shareApp(context, strAppShareText, strShareChooserTitle) }) }
             item { AdminButton(Icons.Filled.Link, "نسخ رابط التطبيق", "نسخ رابط المشروع إلى الحافظة", { context.getSystemService(Context.CLIPBOARD_SERVICE).let { (it as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("app", "https://github.com/")); }; notify(true, msgLinkCopied) }) }
+            item { AdminSectionHeader(tr("فحص الجلب والسجل")) }
+            item { AdminButton(Icons.Filled.Link, "فحص ملف جيتهاب", "جلب الملف فعلياً من كل الروابط وبيان سبب أي فشل بدقة", { runFetchCheck("github") }) }
+            item { AdminButton(Icons.Filled.NetworkCheck, "فحص فايربيس", "اختبار الدخول والقراءة من الخادم وعدد المستندات", { runFetchCheck("firebase") }) }
+            item { AdminButton(Icons.Filled.Sync, "فحص الاثنين ومقارنتهما", "التأكد أن ملف جيتهاب مطابق لما في فايربيس", { runFetchCheck("both") }) }
+            if (checking != null) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("جارٍ الفحص..."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            item {
+                FetchLogCard(
+                    entries = fetchEntries,
+                    onCopy = {
+                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("fetch-log", FetchLog.asText()))
+                        notify(true, msgFetchLogCopied)
+                    },
+                    onClear = { FetchLog.clear(context) }
+                )
+            }
             item { AdminSectionHeader(tr("التصنيفات")) }
             item {
                 OutlinedTextField(
@@ -604,6 +652,73 @@ private fun MaintenanceModeCard(
                     if (saving) tr("جارٍ الحفظ...") else tr("حفظ التغييرات"),
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FetchLogCard(
+    entries: List<FetchLog.Entry>,
+    onCopy: () -> Unit,
+    onClear: () -> Unit
+) {
+    val formatter = remember { java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US) }
+    var visible by remember { mutableStateOf(20) }
+    AdminCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.History, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(tr("سجل الجلب (${entries.size})"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            }
+            if (entries.isEmpty()) {
+                Text(
+                    tr("لا يوجد سجل بعد، شغّل أحد الفحوصات أو حدّث البيانات"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    entries.take(visible).forEach { entry ->
+                        val sourceLabel = when (entry.source) {
+                            FetchLog.Source.GITHUB -> "GitHub"
+                            FetchLog.Source.FIREBASE -> "Firebase"
+                            FetchLog.Source.COMPARE -> tr("مقارنة")
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (entry.ok) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                            }
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    (if (entry.ok) "✓ " else "✗ ") + entry.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                                )
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text(entry.detail, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text(
+                                    formatter.format(java.util.Date(entry.time)) + " · " + sourceLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onCopy) { Text(tr("نسخ السجل")) }
+                    TextButton(onClick = onClear) { Text(tr("مسح السجل"), color = MaterialTheme.colorScheme.error) }
+                    if (entries.size > visible) {
+                        TextButton(onClick = { visible += 20 }) { Text(tr("عرض المزيد")) }
+                    }
+                }
             }
         }
     }
