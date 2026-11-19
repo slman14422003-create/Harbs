@@ -87,7 +87,7 @@ fun BlendsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(blends, key = { _, b -> b.id }) { index, blend ->
+                itemsIndexed(blends, key = { _, b -> b.id }, contentType = { _, _ -> "blend" }) { index, blend ->
                     BlendCard(
                         blend = blend,
                         ingredientCount = blend.herbIds.size,

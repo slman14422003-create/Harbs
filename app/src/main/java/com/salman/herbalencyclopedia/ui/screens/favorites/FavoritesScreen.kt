@@ -86,7 +86,7 @@ fun FavoritesScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(favoriteHerbs, key = { _, h -> h.id }) { index, herb ->
+                itemsIndexed(favoriteHerbs, key = { _, h -> h.id }, contentType = { _, _ -> "herb" }) { index, herb ->
                     HerbCard(
                         herb = herb,
                         isFavorite = true,

@@ -24,6 +24,7 @@ import coil.compose.AsyncImage
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
 import com.salman.herbalencyclopedia.ui.util.tr
+import androidx.compose.ui.graphics.graphicsLayer
 
 /** بطاقة خلطة، بنفس طراز الزجاج السائل المستخدم في [HerbCard]. */
 @Composable
@@ -41,7 +42,7 @@ fun BlendCard(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .fillMaxWidth()
             .shadow(1.dp, shape),
         shape = shape,

@@ -138,26 +138,17 @@ fun Modifier.staggeredEntrance(
         // إضافي واحد يُعاد رسمه بسبب هذا المعدّل على الإطلاق.
         return@composed this.graphicsLayer { alpha = if (visible) 1f else 0f }
     }
-    val alpha by animateFloatAsState(
+    val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = AppMotion.smooth<Float>(AppMotion.Standard),
-        label = "entranceAlpha"
-    )
-    val slide by animateFloatAsState(
-        targetValue = if (visible) 0f else 22f,
-        animationSpec = AppMotion.smooth<Float>(AppMotion.Standard),
-        label = "entranceSlide"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.94f,
-        animationSpec = AppMotion.smooth<Float>(AppMotion.Slow),
-        label = "entranceScale"
+        label = "entranceProgress"
     )
     this.graphicsLayer {
-        this.alpha = alpha
-        translationY = slide.dp.toPx()
-        scaleX = scale
-        scaleY = scale
+        alpha = progress
+        translationY = (1f - progress) * 22.dp.toPx()
+        val s = 0.94f + 0.06f * progress
+        scaleX = s
+        scaleY = s
     }
 }
 
@@ -181,18 +172,13 @@ fun Modifier.entranceFade(
     if (!smoothAllowed) {
         return@composed this.graphicsLayer { alpha = 1f }
     }
-    val alpha by animateFloatAsState(
+    val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
         animationSpec = AppMotion.smooth<Float>(AppMotion.Slow),
-        label = "fadeAlpha"
-    )
-    val slide by animateFloatAsState(
-        targetValue = if (visible) 0f else slideFrom.value,
-        animationSpec = AppMotion.smooth<Float>(AppMotion.Slow),
-        label = "fadeSlide"
+        label = "fadeProgress"
     )
     this.graphicsLayer {
-        this.alpha = alpha
-        translationY = slide.dp.toPx()
+        alpha = progress
+        translationY = (1f - progress) * slideFrom.toPx()
     }
 }

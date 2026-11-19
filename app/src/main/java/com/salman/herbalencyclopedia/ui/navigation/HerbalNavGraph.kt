@@ -143,8 +143,9 @@ fun HerbalNavGraph(
     val windowInfo = rememberWindowSizeInfo()
     val onNavItemClick: (OneUiNavItem) -> Unit = { item ->
         navController.navigate(item.route) {
-            popUpTo(Screen.Home.route)
+            popUpTo(Screen.Home.route) { saveState = true }
             launchSingleTop = true
+            restoreState = true
         }
     }
     val showNav = current in topRoutes
@@ -190,9 +191,9 @@ fun HerbalNavGraph(
                 startDestination = Screen.Splash.route,
                 enterTransition = {
                     if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None else
-                    androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth()) +
+                    androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(200)) +
                         androidx.compose.animation.slideInHorizontally(
-                            com.salman.herbalencyclopedia.ui.theme.AppMotion.silky()
+                            com.salman.herbalencyclopedia.ui.theme.AppMotion.silky(260)
                         ) { it / 6 }
                 },
                 exitTransition = {
@@ -205,13 +206,13 @@ fun HerbalNavGraph(
                 },
                 popEnterTransition = {
                     if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None else
-                    androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                    androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(200))
                 },
                 popExitTransition = {
                     if (!smoothMotionAllowed) androidx.compose.animation.ExitTransition.None else
-                    androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth()) +
+                    androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(180)) +
                         androidx.compose.animation.slideOutHorizontally(
-                            com.salman.herbalencyclopedia.ui.theme.AppMotion.silky()
+                            com.salman.herbalencyclopedia.ui.theme.AppMotion.silky(260)
                         ) { it / 6 }
                 }
             ) {
@@ -304,7 +305,7 @@ fun HerbalNavGraph(
                         }
                     }
                 }
-                composable(Screen.Favorites.route) { ProvideNavScope { FavoritesScreen(uiState.herbs.filter { it.id in favoriteIds }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) } }
+                composable(Screen.Favorites.route) { ProvideNavScope { FavoritesScreen(remember(uiState.herbs, favoriteIds) { uiState.herbs.filter { it.id in favoriteIds } }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) } }
                 composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { navController.navigate(Screen.Favorites.route) }, { navController.navigate(Screen.SemoAssistant.route) }, { appViewModel.clearFavorites() }, glassLevel, { scope.launch { preferencesRepository.setGlassLevel(it) } }, amoled, { scope.launch { preferencesRepository.setAmoled(it) } }) }
                 composable(Screen.Search.route) {
                     SearchScreen(
@@ -355,13 +356,13 @@ fun HerbalNavGraph(
                 composable(Screen.Terms.route) {
                     TermsScreen { navController.popBackStack() }
                 }
-                composable(Screen.CategoryHerbs.route, arguments=listOf(navArgument("categoryId"){type=NavType.StringType},navArgument("categoryName"){type=NavType.StringType})) { e -> ProvideNavScope { val id=e.arguments?.getString("categoryId") ?: ""; val name=e.arguments?.getString("categoryName") ?: ""; CategoryHerbsScreen(name, uiState.herbs.filter { it.categoryId==id }, favoriteIds, {navController.popBackStack()}, {h->navController.navigate(Screen.HerbDetail.createRoute(h.id))}, appViewModel::toggleFavorite, accent = uiState.categories.firstOrNull { it.id==id }?.let { categoryAccent(it) } ?: androidx.compose.material3.MaterialTheme.colorScheme.primary) } }
+                composable(Screen.CategoryHerbs.route, arguments=listOf(navArgument("categoryId"){type=NavType.StringType},navArgument("categoryName"){type=NavType.StringType})) { e -> ProvideNavScope { val id=e.arguments?.getString("categoryId") ?: ""; val name=e.arguments?.getString("categoryName") ?: ""; CategoryHerbsScreen(name, remember(uiState.herbs, id) { uiState.herbs.filter { it.categoryId==id } }, favoriteIds, {navController.popBackStack()}, {h->navController.navigate(Screen.HerbDetail.createRoute(h.id))}, appViewModel::toggleFavorite, accent = uiState.categories.firstOrNull { it.id==id }?.let { categoryAccent(it) } ?: androidx.compose.material3.MaterialTheme.colorScheme.primary) } }
                 composable(
                     Screen.HerbDetail.route,
                     arguments = listOf(navArgument("herbId") { type = NavType.StringType }),
                     enterTransition = {
                         if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None else
-                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(200))
                     },
                     exitTransition = {
                         if (!smoothMotionAllowed) androidx.compose.animation.ExitTransition.None else
@@ -371,11 +372,11 @@ fun HerbalNavGraph(
                     },
                     popEnterTransition = {
                         if (!smoothMotionAllowed) androidx.compose.animation.EnterTransition.None else
-                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                        androidx.compose.animation.fadeIn(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(200))
                     },
                     popExitTransition = {
                         if (!smoothMotionAllowed) androidx.compose.animation.ExitTransition.None else
-                        androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth())
+                        androidx.compose.animation.fadeOut(com.salman.herbalencyclopedia.ui.theme.AppMotion.smooth(180))
                     }
                 ) { e ->
                     ProvideNavScope {

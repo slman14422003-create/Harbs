@@ -51,6 +51,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -212,34 +215,16 @@ fun HomeScreen(
     val refreshState = rememberPullToRefreshState()
     val refreshing = isLoading && herbs.isNotEmpty()
 
-    val herbOfDay = remember(herbs) {
-        val pool = herbs.filter { !it.imageUrl.isNullOrBlank() }.ifEmpty { herbs }.sortedBy { it.id }
-        if (pool.isEmpty()) null else {
-            val c = Calendar.getInstance()
-            pool[(c.get(Calendar.YEAR) * 366 + c.get(Calendar.DAY_OF_YEAR)) % pool.size]
-        }
+    val derived by produceState<HomeDerived?>(null, herbs, favoriteIds, recentIds) {
+        value = withContext(Dispatchers.Default) { computeHomeDerived(herbs, favoriteIds, recentIds) }
     }
+    val herbOfDay = derived?.herbOfDay
     val categoryById = remember(categories) { categories.associateBy { it.id } }
-    val recentFavorites = remember(herbs, favoriteIds) { herbs.filter { it.id in favoriteIds }.take(10) }
-    val recentlyViewed = remember(herbs, recentIds) {
-        val byId = herbs.associateBy { it.id }
-        recentIds.mapNotNull { byId[it] }
-    }
-    val seasonal = remember(herbs) {
-        val season = Calendar.getInstance().get(Calendar.MONTH) / 3
-        herbs.filter { ((it.id.hashCode() ushr 1) % 4) == season }.sortedBy { it.id }.take(10)
-    }
-    val mostSearched = remember(herbs) {
-        herbs.sortedByDescending { it.benefits.length + it.usage.length }.take(10)
-    }
-    val simoPicks = remember(herbs, favoriteIds, recentIds) {
-        val byId = herbs.associateBy { it.id }
-        val seen = (favoriteIds + recentIds).toSet()
-        val liked = (favoriteIds.toList() + recentIds).mapNotNull { byId[it]?.categoryId }.filter { it.isNotBlank() }.toSet()
-        val related = herbs.filter { it.id !in seen && it.categoryId in liked }
-        val rest = herbs.filter { it.id !in seen && it.categoryId !in liked }.sortedBy { it.id.hashCode() }
-        (related + rest).take(10)
-    }
+    val recentFavorites = derived?.recentFavorites ?: emptyList()
+    val recentlyViewed = derived?.recentlyViewed ?: emptyList()
+    val seasonal = derived?.seasonal ?: emptyList()
+    val mostSearched = derived?.mostSearched ?: emptyList()
+    val simoPicks = derived?.simoPicks ?: emptyList()
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -782,4 +767,33 @@ private fun HomeLoadingSkeleton(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+private class HomeDerived(
+    val herbOfDay: Herb?,
+    val recentFavorites: List<Herb>,
+    val recentlyViewed: List<Herb>,
+    val seasonal: List<Herb>,
+    val mostSearched: List<Herb>,
+    val simoPicks: List<Herb>
+)
+
+private fun computeHomeDerived(herbs: List<Herb>, favoriteIds: Set<String>, recentIds: List<String>): HomeDerived {
+    val pool = herbs.filter { !it.imageUrl.isNullOrBlank() }.ifEmpty { herbs }.sortedBy { it.id }
+    val herbOfDay = if (pool.isEmpty()) null else {
+        val c = Calendar.getInstance()
+        pool[(c.get(Calendar.YEAR) * 366 + c.get(Calendar.DAY_OF_YEAR)) % pool.size]
+    }
+    val byId = herbs.associateBy { it.id }
+    val recentFavorites = herbs.filter { it.id in favoriteIds }.take(10)
+    val recentlyViewed = recentIds.mapNotNull { byId[it] }
+    val season = Calendar.getInstance().get(Calendar.MONTH) / 3
+    val seasonal = herbs.filter { ((it.id.hashCode() ushr 1) % 4) == season }.sortedBy { it.id }.take(10)
+    val mostSearched = herbs.sortedByDescending { it.benefits.length + it.usage.length }.take(10)
+    val seen = (favoriteIds + recentIds).toSet()
+    val liked = (favoriteIds.toList() + recentIds).mapNotNull { byId[it]?.categoryId }.filter { it.isNotBlank() }.toSet()
+    val related = herbs.filter { it.id !in seen && it.categoryId in liked }
+    val rest = herbs.filter { it.id !in seen && it.categoryId !in liked }.sortedBy { it.id.hashCode() }
+    val simoPicks = (related + rest).take(10)
+    return HomeDerived(herbOfDay, recentFavorites, recentlyViewed, seasonal, mostSearched, simoPicks)
 }

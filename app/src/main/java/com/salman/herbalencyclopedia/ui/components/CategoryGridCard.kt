@@ -24,6 +24,7 @@ import com.salman.herbalencyclopedia.ui.theme.DisplayFontFamily
 import com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
 import com.salman.herbalencyclopedia.ui.util.tr
+import androidx.compose.ui.graphics.graphicsLayer
 
 /** بطاقة تصنيف كبيرة بلونها وأيقونتها الخاصة وعدد أعشابها. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,7 +45,7 @@ fun CategoryGridCard(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .height(140.dp)
             .then(if (eco) Modifier else Modifier.shadow(4.dp, shape, ambientColor = accent.copy(alpha = 0.35f), spotColor = accent.copy(alpha = 0.35f))),
         shape = shape,

@@ -144,7 +144,11 @@ class HerbalApp : Application(), ImageLoaderFactory {
         val isLowRam = com.salman.herbalencyclopedia.ui.theme.isWeakDevice(this)
 
         return ImageLoader.Builder(this)
-            .components { add(DataUriFetcher.Factory()) }
+            .components {
+                add(DataUriFetcher.Factory())
+                add(com.salman.herbalencyclopedia.data.image.HerbImageDataFetcher.Factory())
+                add(com.salman.herbalencyclopedia.data.image.HerbImageDataKeyer())
+            }
             .crossfade(150)
             .memoryCache {
                 MemoryCache.Builder(this)

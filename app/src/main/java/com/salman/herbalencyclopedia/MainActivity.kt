@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
                 initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
             )
             val performanceMode by container.preferencesRepository.performanceMode.collectAsState(
-                initial = PerformanceMode.HIGH_QUALITY
+                initial = com.salman.herbalencyclopedia.ui.theme.recommendedPerformanceMode(this@MainActivity)
             )
             val appLanguage by container.preferencesRepository.appLanguage.collectAsState(
                 initial = AppLanguage.ARABIC

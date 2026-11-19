@@ -25,13 +25,22 @@ val LocalBottomBarVisibility = compositionLocalOf { BottomBarVisibility() }
 @Composable
 fun rememberBottomBarVisibility(): BottomBarVisibility = remember { BottomBarVisibility() }
 
-fun BottomBarVisibility.nestedScrollConnection(threshold: Float = 6f): NestedScrollConnection =
+fun BottomBarVisibility.nestedScrollConnection(threshold: Float = 72f): NestedScrollConnection =
     object : NestedScrollConnection {
+        private var accumulated = 0f
+
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (available.y < -threshold) {
+            if (source != NestedScrollSource.UserInput) return Offset.Zero
+            val dy = available.y
+            if (dy == 0f) return Offset.Zero
+            if (accumulated != 0f && (dy > 0f) != (accumulated > 0f)) accumulated = 0f
+            accumulated += dy
+            if (accumulated < -threshold) {
                 if (visible) visible = false
-            } else if (available.y > threshold) {
+                accumulated = 0f
+            } else if (accumulated > threshold) {
                 if (!visible) visible = true
+                accumulated = 0f
             }
             return Offset.Zero
         }

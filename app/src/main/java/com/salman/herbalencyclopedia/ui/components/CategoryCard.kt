@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
+import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * قبل هذا التعديل كانت كل بطاقة تصنيف تعرض نفس الأيقونة (Eco) بنفس
@@ -104,7 +105,7 @@ fun CategoryCard(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .fillMaxWidth()
             .shadow(1.dp, shape),
         shape = shape,

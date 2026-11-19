@@ -515,7 +515,7 @@ private fun AllTab(
                 contentPadding = PaddingValues(start = Spacing.md, top = Spacing.xs, end = Spacing.md, bottom = Spacing.md + LocalBottomBarInset.current),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(matches, key = { "m-${it.id}" }) { herb ->
+                items(matches, key = { "m-${it.id}" }, contentType = { "herb" }) { herb ->
                     val (label, color) = badgeFor(herb)
                     HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }, badge = label, badgeColor = color)
                 }
@@ -528,7 +528,7 @@ private fun AllTab(
                             modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                         )
                     }
-                    items(suggestions, key = { "s-${it.id}" }) { herb ->
+                    items(suggestions, key = { "s-${it.id}" }, contentType = { "herb" }) { herb ->
                         val (label, color) = badgeFor(herb)
                         HerbCard(herb, herb.id in favoriteIds, { onHerbClick(herb) }, { onToggleFavorite(herb.id) }, badge = label, badgeColor = color, sharedImage = false)
                     }
@@ -609,7 +609,7 @@ private fun BrowseHerbs(
                                 isFavorite = entry.herb.id in favoriteIds,
                                 onClick = { onHerbClick(entry.herb) },
                                 onToggleFavorite = { onToggleFavorite(entry.herb.id) },
-                                modifier = Modifier.height(210.dp).animateItem(),
+                                modifier = Modifier.height(210.dp),
                                 accent = color,
                                 sharedImage = true,
                                 badge = label
@@ -639,7 +639,7 @@ private fun BrowseHerbs(
                                 entry.herb.id in favoriteIds,
                                 { onHerbClick(entry.herb) },
                                 { onToggleFavorite(entry.herb.id) },
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 badge = label,
                                 badgeColor = color
                             )

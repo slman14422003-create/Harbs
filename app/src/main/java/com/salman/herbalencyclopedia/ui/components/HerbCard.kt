@@ -41,8 +41,21 @@ import com.salman.herbalencyclopedia.ui.theme.HerbNameStyle
 import com.salman.herbalencyclopedia.ui.theme.LocalPerformanceMode
 import com.salman.herbalencyclopedia.ui.theme.ScientificNameStyle
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
+import androidx.compose.ui.graphics.graphicsLayer
 
 private val CardShape = RoundedCornerShape(com.salman.herbalencyclopedia.ui.theme.Radius.md)
+private val CardNameStyle = HerbNameStyle.copy(fontSize = 22.sp, lineHeight = 30.sp)
+private val ImageCardNameStyle = HerbNameStyle.copy(fontSize = 20.sp, lineHeight = 28.sp)
+
+@Composable
+private fun rememberDimFilter(): androidx.compose.ui.graphics.ColorFilter? {
+    val background = MaterialTheme.colorScheme.background
+    return remember(background) {
+        if (background.luminance() < 0.5f) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+            androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
+        ) else null
+    }
+}
 
 @Composable
 private fun FavoriteButton(isFavorite: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, onImage: Boolean = false) {
@@ -60,7 +73,7 @@ private fun FavoriteButton(isFavorite: Boolean, onToggle: () -> Unit, modifier: 
             onToggle()
         },
         modifier = modifier,
-        size = 40.dp
+        size = 48.dp
     ) {
         Icon(
             imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -85,15 +98,13 @@ fun HerbCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressScale by rememberPressScale(interactionSource, pressedScale = 0.97f)
-    val eco = !LocalPerformanceMode.current.isHighQuality
 
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
-            .fillMaxWidth()
-            .then(if (eco) Modifier else Modifier.shadow(3.dp, CardShape, ambientColor = badgeColor.copy(alpha = 0.25f), spotColor = badgeColor.copy(alpha = 0.25f))),
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .fillMaxWidth(),
         shape = CardShape,
         color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardLow,
         border = androidx.compose.foundation.BorderStroke(1.dp, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder)
@@ -110,7 +121,7 @@ fun HerbCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = herb.name,
-                    style = HerbNameStyle.copy(fontSize = 22.sp, lineHeight = 30.sp),
+                    style = CardNameStyle,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -174,13 +185,11 @@ fun HerbImageCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressScale by rememberPressScale(interactionSource, pressedScale = 0.97f)
-    val eco = !LocalPerformanceMode.current.isHighQuality
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
-            .then(if (eco) Modifier else Modifier.shadow(4.dp, CardShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))),
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
         shape = CardShape,
         color = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardHigh,
         border = androidx.compose.foundation.BorderStroke(1.dp, com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current.cardBorder)
@@ -207,7 +216,7 @@ fun HerbImageCard(
             Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
                 Text(
                     herb.name,
-                    style = HerbNameStyle.copy(fontSize = 20.sp, lineHeight = 28.sp),
+                    style = ImageCardNameStyle,
                     color = com.salman.herbalencyclopedia.ui.theme.OnImage, maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
                 if (herb.scientificName.isNotBlank()) {
@@ -237,15 +246,11 @@ fun HerbImageFill(imageUrl: String?, accent: Color, modifier: Modifier = Modifie
         }
     } else {
         var loading by remember(imageUrl) { mutableStateOf(true) }
-        val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val dimFilter = remember(darkTheme) {
-            if (darkTheme) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
-            ) else null
-        }
+        val dimFilter = rememberDimFilter()
+        val request = com.salman.herbalencyclopedia.data.image.rememberHerbImageRequest(imageUrl)
         Box(Modifier.fillMaxSize()) {
             AsyncImage(
-                model = imageUrl,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onSuccess = { loading = false },
@@ -253,7 +258,7 @@ fun HerbImageFill(imageUrl: String?, accent: Color, modifier: Modifier = Modifie
                 colorFilter = dimFilter,
                 modifier = modifier.fillMaxSize()
             )
-            if (loading) ShimmerPlaceholder(Modifier.fillMaxSize(), androidx.compose.ui.graphics.RectangleShape)
+            if (loading) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh))
         }
     }
 }
@@ -309,15 +314,13 @@ fun HerbThumbnail(
             )
         }
     } else {
+        val request = com.salman.herbalencyclopedia.data.image.rememberHerbImageRequest(imageUrl)
+        val dimFilter = rememberDimFilter()
         AsyncImage(
-            model = imageUrl,
+            model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-
-            colorFilter = if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-                androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                    androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.86f, 0.86f, 0.86f, 1f) }
-                ) else null,
+            colorFilter = dimFilter,
             modifier = modifier
                 .size(size)
                 .clip(shape)

@@ -57,7 +57,7 @@ fun CategoryHerbsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(herbs, key = { _, h -> h.id }) { index, herb ->
+                itemsIndexed(herbs, key = { _, h -> h.id }, contentType = { _, _ -> "herb" }) { index, herb ->
                     HerbImageCard(
                         herb = herb,
                         isFavorite = herb.id in favoriteIds,

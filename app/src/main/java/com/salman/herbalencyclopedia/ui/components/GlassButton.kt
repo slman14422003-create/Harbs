@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.salman.herbalencyclopedia.ui.theme.rememberPressScale
+import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * مجموعة أزرار موحّدة على طراز "الزجاج السائل" (Liquid Glass): خلفية
@@ -57,7 +58,7 @@ fun GlassButton(
         enabled = enabled,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .heightIn(min = 50.dp)
             .shadow(if (enabled) 3.dp else 0.dp, CircleShape),
         shape = CircleShape,
@@ -117,7 +118,7 @@ fun GlassOutlinedButton(
         enabled = enabled,
         interactionSource = interactionSource,
         modifier = modifier
-            .scale(pressScale)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .heightIn(min = 50.dp)
             .shadow(if (enabled) 3.dp else 0.dp, CircleShape),
         shape = CircleShape,
@@ -167,7 +168,7 @@ fun GlassIconButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        modifier = modifier.scale(pressScale).size(size),
+        modifier = modifier.graphicsLayer { scaleX = pressScale; scaleY = pressScale }.size(size),
         shape = CircleShape,
         color = Color.Transparent,
         contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)

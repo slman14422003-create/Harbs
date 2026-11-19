@@ -265,7 +265,7 @@ private fun <T> LazyGridScope.sectionItems(
     item(key = "$keyPrefix-header", span = { GridItemSpan(maxLineSpan) }) {
         SectionHeader(title = title, count = hits.size)
     }
-    items(matches, key = { "$keyPrefix-m-${idOf(it.item)}" }) { hit -> content(this, hit) }
+    items(matches, key = { "$keyPrefix-m-${idOf(it.item)}" }, contentType = { "hit" }) { hit -> content(this, hit) }
     if (suggestions.isNotEmpty()) {
         item(key = "$keyPrefix-suggestions", span = { GridItemSpan(maxLineSpan) }) {
             Text(
@@ -275,7 +275,7 @@ private fun <T> LazyGridScope.sectionItems(
                 modifier = Modifier.padding(top = 4.dp, start = 4.dp)
             )
         }
-        items(suggestions, key = { "$keyPrefix-s-${idOf(it.item)}" }) { hit -> content(this, hit) }
+        items(suggestions, key = { "$keyPrefix-s-${idOf(it.item)}" }, contentType = { "hit" }) { hit -> content(this, hit) }
     }
 }
 
