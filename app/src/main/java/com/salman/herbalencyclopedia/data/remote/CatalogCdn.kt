@@ -16,16 +16,26 @@ object CatalogCdn {
     const val REPO = "Harbs-"
     const val BRANCH = "main"
     const val FILE = "harbs-backup.json"
+    const val SUBFOLDER_FILE = "data/harbs-backup.json"
 
     internal const val MAX_BYTES = 30 * 1024 * 1024
 
-    private val fileNames = listOf(FILE, "harbs-backup.Json")
+    private val sources = listOf(
+        OWNER to REPO,
+        OWNER to "Harbs",
+        "slman14422003-create" to "Harbs",
+        "slman14422003-create" to "harbs-images"
+    )
 
-    internal val urls = fileNames.flatMap { name ->
-        listOf(
-            "https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH/$name",
-            "https://cdn.jsdelivr.net/gh/$OWNER/$REPO@$BRANCH/$name"
-        )
+    private val fileNames = listOf(FILE, SUBFOLDER_FILE)
+
+    internal val urls = sources.flatMap { (owner, repo) ->
+        fileNames.flatMap { name ->
+            listOf(
+                "https://raw.githubusercontent.com/$owner/$repo/$BRANCH/$name",
+                "https://cdn.jsdelivr.net/gh/$owner/$repo@$BRANCH/$name"
+            )
+        }
     }
 
     class CatalogData(
