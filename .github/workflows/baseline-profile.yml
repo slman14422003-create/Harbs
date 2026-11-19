@@ -47,7 +47,19 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: gradle :app:generateBaselineProfile --no-daemon --stacktrace
+          script: gradle :app:generateBaselineProfile --no-daemon --stacktrace || { adb logcat -d -t 6000 > logcat.txt; exit 1; }
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: diagnostics
+          path: |
+            logcat.txt
+            baselineprofile/build/reports/androidTests
+            baselineprofile/build/outputs/androidTest-results
+            baselineprofile/build/outputs/connected
+          if-no-files-found: ignore
 
       - name: Show generated profile
         run: |
