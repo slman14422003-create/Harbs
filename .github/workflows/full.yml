@@ -126,16 +126,6 @@ jobs:
           echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
           echo "الإصدار السابق (full): ${LAST_TAG:-لا يوجد} → الإصدار الجديد: $NEXT_VNAME ($VCODE)"
 
-      - name: Cache Gradle dependencies
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
       - name: Prepare release signing (optional in CI)
         id: keystore
         env:
@@ -233,8 +223,3 @@ jobs:
           generate_release_notes: true
           files: ${{ steps.outputs.outputs.apk_path }}
           fail_on_unmatched_files: true
-
-      - name: Cleanup Gradle cache
-        if: always()
-        run: |
-          rm -rf ~/.gradle/caches/modules-2/files-2.1/* 2>/dev/null || true

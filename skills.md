@@ -61,3 +61,10 @@
 - Error 1: AdminListScreen.kt (full) line 135 "Unresolved reference 'h'": the second .filter used h.name but only the first filter declares h. Fix: use it.name.
 - Error 2: SemoAssistantScreen.kt line 77 "Unresolved reference 'hasActiveInternetConnection'": stale import left from the removed OnlineAssistant. Fix: import deleted, it was never called.
 - Check: after removing a feature (see offline-only-semo), grep for leftover imports of its symbols; in chained sequence filters, each lambda needs its own parameter name or it.
+
+## ci-gradle-missing-jars
+- Error: "Could not find <artifact>.jar" for many unrelated artifacts (kotlin-gradle-plugin-annotations, commons-codec, guava failureaccess, jna ...) with "Searched in: repo.maven.apache.org", BUILD FAILED in about 6s during plugin resolution.
+- Cause: workflows ran "rm -rf ~/.gradle/caches/modules-2/files-2.1/*" in an if: always() step, while actions/cache@v5 saved ~/.gradle/caches in its post step. The cache kept resolution metadata (modules-2/metadata-*) but had no jars, so the next run trusted the metadata and never re-downloaded.
+- Fix: removed the Cleanup Gradle cache step and the manual actions/cache@v5 step from full.yml and release.yml. gradle/actions/setup-gradle@v6 already caches Gradle User Home correctly.
+- Rule: never delete anything under ~/.gradle/caches/modules-2 in CI and never cache ~/.gradle/caches with actions/cache alongside setup-gradle.
+- One-time: delete the old caches in GitHub repo > Actions > Caches (keys starting with "gradle-Linux-") before re-running, otherwise the poisoned restore-key entry can still be restored by older runs.
