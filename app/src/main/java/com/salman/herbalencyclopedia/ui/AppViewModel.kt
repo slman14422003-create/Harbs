@@ -757,6 +757,7 @@ private suspend fun syncCatalogFromServer(
                 stage = "firestore"
                 container.deviceStatsRepository.pingDevice(uid, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
             }
+            if (result.isSuccess) flushPendingFeedback()
             val failure = result.exceptionOrNull()
             if (failure != null) {
                 lastDevicePingAt = 0L
@@ -884,6 +885,9 @@ private suspend fun syncCatalogFromServer(
 
     private var feedbackJob: Job? = null
 
+    private val feedbackQueue by lazy { com.salman.herbalencyclopedia.data.repository.FeedbackQueue(container.appContext) }
+    private var flushingFeedback = false
+
     fun submitFeedback(
         targetType: String,
         targetId: String,
@@ -894,18 +898,51 @@ private suspend fun syncCatalogFromServer(
     ) {
         viewModelScope.launch {
             try {
-                val senderUid = container.authRepository.ensureAnonymousUid()
+                val senderUid = container.authRepository.currentUser?.uid
+                    ?: withTimeoutOrNull(6000) { container.authRepository.ensureAnonymousUid() }
                 if (senderUid == null) {
-
-                    onDone(false, "يحتاج إرسال أول ملاحظة من هذا الجهاز اتصالاً بالإنترنت. تحقق من الاتصال وحاول مجدداً.")
+                    feedbackQueue.add(targetType, targetId, targetName, message, senderName)
+                    onDone(true, null)
                     return@launch
                 }
-                container.feedbackRepository.submitFeedback(targetType, targetId, targetName, message, senderName, senderUid)
+                withTimeoutOrNull(5000) {
+                    container.feedbackRepository.submitFeedback(targetType, targetId, targetName, message, senderName, senderUid)
+                    true
+                }
                 onDone(true, null)
             } catch (e: Exception) {
                 onDone(false, HerbRepository.describeError(e))
             }
         }
+    }
+
+    fun flushPendingFeedback() {
+        if (flushingFeedback) return
+        flushingFeedback = true
+        viewModelScope.launch {
+            try {
+                val uid = container.authRepository.currentUser?.uid ?: return@launch
+                for (item in feedbackQueue.all()) {
+                    val sent = withTimeoutOrNull(8000) {
+                        container.feedbackRepository.submitFeedback(
+                            item.targetType, item.targetId, item.targetName, item.message, item.senderName, uid
+                        )
+                        true
+                    }
+                    if (sent == true) feedbackQueue.remove(item.id) else break
+                }
+            } finally {
+                flushingFeedback = false
+            }
+        }
+    }
+
+    fun onNetworkAvailable() {
+        if (!BuildConfig.HAS_ADMIN) {
+            lastDevicePingAt = 0L
+            pingDeviceIfDue()
+        }
+        flushPendingFeedback()
     }
 
     fun loadFeedback() {

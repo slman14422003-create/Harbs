@@ -64,9 +64,34 @@ class MainActivity : ComponentActivity() {
 
     private var pingTarget: AppViewModel? = null
 
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
     override fun onResume() {
         super.onResume()
-        pingTarget?.pingDeviceIfDue()
+        pingTarget?.onNetworkAvailable()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (networkCallback == null) {
+            val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    pingTarget?.onNetworkAvailable()
+                }
+            }
+            val manager = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val registered = runCatching { manager?.registerDefaultNetworkCallback(callback) }.isSuccess
+            if (registered) networkCallback = callback
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        networkCallback?.let { callback ->
+            val manager = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            runCatching { manager?.unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
     }
 
     private val pendingDeepLink = mutableStateOf<String?>(null)
