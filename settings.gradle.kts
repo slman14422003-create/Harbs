@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Herbal Encyclopedia"
 include(":app")
+include(":baselineprofile")

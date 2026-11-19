@@ -86,3 +86,10 @@
 - Added StorageUsage (data/remote) and StorageUsageCard (full AdminToolsScreen): measures real Firestore document sizes per collection from the server using Firestore's documented size formula, flags inline data:image bytes, extrapolates from a 150-doc sample when a collection has over 500 docs (marked with an approx sign), shows % of the 1 GiB free quota plus local Firestore cache and image cache sizes. Reads count toward Firestore quota, so it only runs on tap.
 - Smoothness: AppMotion durations shortened (Quick 200, Standard 320, Slow 440), Coil crossfade 150ms, SearchScreen sectionItems filters merged into one partition pass. R8, baseline profile, list keys and eco mode were already in place.
 - Not measurable from the client: Firebase Storage bucket (not used), billing usage; Firestore size is an estimate by the documented formula.
+
+## baseline-profile-ci
+- Added module :baselineprofile (com.android.test, androidx.baselineprofile 1.5.0 stable, benchmark-macro-junit4 1.5.0) with BaselineProfileGenerator (launch, accept welcome, scroll, tap bottom bar slots); AGP 9.4.0 needs 1.5.0 (1.4.x required newDsl=false).
+- app/build.gradle.kts applies androidx.baselineprofile, baselineProfile(project(":baselineprofile")), mergeIntoMain + saveInSrc so one profile in app/src/main/generated/baselineProfiles serves full and public; the hand-written src/main/baseline-prof.txt stays and is merged.
+- Workflow .github/workflows/baseline-profile.yml: manual only, API 34 x86_64 emulator, task :app:generatePublicReleaseBaselineProfile, uploads artifact and commits the profile. Independent of full.yml and release.yml.
+- Limit: the release build uses Play Integrity App Check, which may fail on a plain emulator, so data may not load and the profile then covers startup, welcome and home only. Not compile-tested here (no SDK).
+- Check if CI fails: task name for the flavor, Gradle 9.7.1 via setup-gradle, sdkmanager path on the runner, flavor dimension names matching the app (edition: full/public).

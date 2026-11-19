@@ -12,6 +12,7 @@ plugins {
     // وapp/src/public/java يبقيان مفصولين تلقائيًا دون أي إعداد إضافي.
     // plugin مترجم Compose يبقى — منفصل تمامًا عن دعم Kotlin الأساسي.
     id("org.jetbrains.kotlin.plugin.compose")
+    id("androidx.baselineprofile")
 }
 
 // يقرأ إعدادات التوقيع أولاً من متغيرات بيئة CI (RELEASE_*)، وإذا لم
@@ -180,7 +181,14 @@ android {
     }
 }
 
+baselineProfile {
+    mergeIntoMain = true
+    saveInSrc = true
+    automaticGenerationDuringBuild = false
+}
+
 dependencies {
+    baselineProfile(project(":baselineprofile"))
     // --- Compose ---
     // ملاحظة: BOM 2026.08.00 وما بعده يثبّت مكتبات Compose على إصدار 1.12.x
     // التي تفرض compileSdk 37 (غير متوفرة بعد عبر sdkmanager - راجع
