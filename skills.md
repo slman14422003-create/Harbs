@@ -90,6 +90,7 @@
 ## baseline-profile-ci
 - Added module :baselineprofile (com.android.test, androidx.baselineprofile 1.5.0 stable, benchmark-macro-junit4 1.5.0) with BaselineProfileGenerator (launch, accept welcome, scroll, tap bottom bar slots); AGP 9.4.0 needs 1.5.0 (1.4.x required newDsl=false).
 - app/build.gradle.kts applies androidx.baselineprofile, baselineProfile(project(":baselineprofile")), mergeIntoMain + saveInSrc so one profile in app/src/main/generated/baselineProfiles serves full and public; the hand-written src/main/baseline-prof.txt stays and is merged.
-- Workflow .github/workflows/baseline-profile.yml: manual only, API 34 x86_64 emulator, task :app:generatePublicReleaseBaselineProfile, uploads artifact and commits the profile. Independent of full.yml and release.yml.
+- Workflow .github/workflows/baseline-profile.yml: manual only, API 34 x86_64 emulator, task :app:generateBaselineProfile, uploads artifact and commits the profile. Independent of full.yml and release.yml.
 - Limit: the release build uses Play Integrity App Check, which may fail on a plain emulator, so data may not load and the profile then covers startup, welcome and home only. Not compile-tested here (no SDK).
 - Check if CI fails: task name for the flavor, Gradle 9.7.1 via setup-gradle, sdkmanager path on the runner, flavor dimension names matching the app (edition: full/public).
+- Fix (first CI run): with mergeIntoMain = true the plugin creates only :app:generateBaselineProfile (no per-variant task), so generatePublicReleaseBaselineProfile was "not found". The workflow now runs generateBaselineProfile, which covers both flavors and takes longer.

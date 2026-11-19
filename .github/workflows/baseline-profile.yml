@@ -47,7 +47,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: gradle :app:generatePublicReleaseBaselineProfile --no-daemon --stacktrace
+          script: gradle :app:generateBaselineProfile --no-daemon --stacktrace
 
       - name: Show generated profile
         run: |
