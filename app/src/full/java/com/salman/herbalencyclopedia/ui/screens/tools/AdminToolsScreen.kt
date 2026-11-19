@@ -1277,7 +1277,7 @@ private fun AiSelfLearningDevTools(
 private fun backupJson(categories: List<Category>, herbs: List<Herb>, blends: List<com.salman.herbalencyclopedia.data.model.Blend>): String {
     val root = org.json.JSONObject()
     root.put("categories", org.json.JSONArray().apply { categories.forEach { put(org.json.JSONObject().apply { put("id",it.id); put("name",it.name); put("icon",it.icon ?: "") }) } })
-    root.put("herbs", org.json.JSONArray().apply { herbs.forEach { put(org.json.JSONObject().apply { put("id",it.id); put("name",it.name); put("categoryId",it.categoryId ?: ""); put("benefits",it.benefits); put("warnings",it.warnings); put("harms",it.harms); put("usage",it.usage); put("notes",it.notes); put("imageUrl",it.imageUrl ?: "") }) } })
+    root.put("herbs", org.json.JSONArray().apply { herbs.forEach { put(org.json.JSONObject().apply { put("id",it.id); put("name",it.name); put("categoryId",it.categoryId ?: ""); put("benefits",it.benefits); put("warnings",it.warnings); put("harms",it.harms); put("usage",it.usage); put("notes",it.notes); put("imageUrl",it.imageUrl ?: ""); put("scientificName", it.scientificName) }) } })
     root.put("blends", org.json.JSONArray().apply {
         blends.forEach {
             put(org.json.JSONObject().apply {

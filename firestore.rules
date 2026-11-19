@@ -29,10 +29,11 @@ service cloud.firestore {
     function validHerb(data) {
       return data.keys().hasOnly([
           'name', 'category_id', 'benefits', 'warnings', 'harms', 'usage',
-          'notes', 'image_url', 'created_at', 'updated_at'
+          'notes', 'image_url', 'scientific_name', 'created_at', 'updated_at'
         ])
         && isString(data.name, 200)
         && isOptString(data, 'category_id', 150)
+        && isOptString(data, 'scientific_name', 300)
         && isString(data.benefits, 10000)
         && isString(data.warnings, 10000)
         && isString(data.harms, 10000)

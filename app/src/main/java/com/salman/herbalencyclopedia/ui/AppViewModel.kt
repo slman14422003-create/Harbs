@@ -293,6 +293,27 @@ private suspend fun syncCatalogFromServer(
         )
 
         herbsProgressApplied = 0f
+        if (!BuildConfig.HAS_ADMIN) {
+            val cdn = withTimeoutOrNull(25_000L) {
+                com.salman.herbalencyclopedia.data.remote.CatalogCdn.fetch(container.appContext, _rawHerbs.value.isNotEmpty())
+            }
+            if (cdn is com.salman.herbalencyclopedia.data.remote.CatalogCdn.Result.Updated) {
+                _rawCategories.value = cdn.data.categories
+                _rawHerbs.value = cdn.data.herbs
+                _rawBlends.value = cdn.data.blends
+                runCatching {
+                    container.preferencesRepository.saveCatalogCache(cdn.data.herbs, cdn.data.categories, cdn.data.blends)
+                }
+                _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
+                _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+                return
+            }
+            if (cdn is com.salman.herbalencyclopedia.data.remote.CatalogCdn.Result.NotModified) {
+                _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
+                _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+                return
+            }
+        }
         val remoteVersion: Long? = withTimeoutOrNull(VERSION_CHECK_TIMEOUT_MS) {
             runCatching { container.herbRepository.fetchCatalogVersion() }.getOrNull()
         }
