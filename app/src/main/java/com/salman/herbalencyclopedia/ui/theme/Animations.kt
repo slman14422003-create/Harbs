@@ -37,9 +37,9 @@ object AppMotion {
     /** منحنى حريري بطيء الإقلاع/الهبوط، مناسب لانتقالات الشاشات الكبيرة. */
     val Silky: Easing = CubicBezierEasing(0.16f, 1f, 0.22f, 1f)
 
-    const val Quick = 220
-    const val Standard = 380
-    const val Slow = 560
+    const val Quick = 200
+    const val Standard = 320
+    const val Slow = 440
 
     fun <T> smooth(durationMillis: Int = Standard) =
         tween<T>(durationMillis = durationMillis, easing = Smooth)

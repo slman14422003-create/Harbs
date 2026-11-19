@@ -145,7 +145,7 @@ class HerbalApp : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .components { add(DataUriFetcher.Factory()) }
-            .crossfade(true)
+            .crossfade(150)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(if (isLowRam) 0.15 else 0.25)

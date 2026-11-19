@@ -259,8 +259,9 @@ private fun <T> LazyGridScope.sectionItems(
     content: @Composable LazyGridItemScope.(SearchHit<T>) -> Unit
 ) {
     if (hits.isEmpty()) return
-    val matches = hits.filter { it.tier == MatchTier.MATCH }
-    val suggestions = hits.filter { it.tier == MatchTier.SUGGESTION }
+    val (matches, suggestions) = hits.partition { it.tier == MatchTier.MATCH }.let { (m, rest) ->
+        m to rest.filter { it.tier == MatchTier.SUGGESTION }
+    }
     item(key = "$keyPrefix-header", span = { GridItemSpan(maxLineSpan) }) {
         SectionHeader(title = title, count = hits.size)
     }

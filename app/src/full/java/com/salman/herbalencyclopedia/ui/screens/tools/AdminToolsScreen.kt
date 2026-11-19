@@ -132,6 +132,20 @@ fun AdminToolsScreen(
         }
     }
     val fetchEntries by FetchLog.entries.collectAsState()
+    var storageLoading by remember { mutableStateOf(false) }
+    var storageStep by remember { mutableStateOf("") }
+    var storageReport by remember { mutableStateOf<com.salman.herbalencyclopedia.data.remote.StorageUsage.Report?>(null) }
+    fun measureStorage() {
+        if (storageLoading) return
+        storageLoading = true
+        scope.launch {
+            try {
+                storageReport = com.salman.herbalencyclopedia.data.remote.StorageUsage.measure(context) { storageStep = it }
+            } finally {
+                storageLoading = false
+            }
+        }
+    }
     var checking by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FetchLog.load(context) }
@@ -165,6 +179,14 @@ fun AdminToolsScreen(
     ) { padding ->
         LazyColumn(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize(), contentPadding = PaddingValues(start = Spacing.md, end = Spacing.md, top = Spacing.md, bottom = Spacing.lg + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             item { AdminSectionHeader(tr("إحصائيات الاستخدام")) }
+            item {
+                StorageUsageCard(
+                    loading = storageLoading,
+                    step = storageStep,
+                    report = storageReport,
+                    onMeasure = { measureStorage() }
+                )
+            }
             item {
                 DeviceStatsCard(
                     loading = deviceStatsLoading,
@@ -386,6 +408,93 @@ private fun KpiTile(
             ) { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return String.format(java.util.Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024) return String.format(java.util.Locale.US, "%.2f MB", mb)
+    return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+}
+
+@Composable
+private fun StorageUsageCard(
+    loading: Boolean,
+    step: String,
+    report: com.salman.herbalencyclopedia.data.remote.StorageUsage.Report?,
+    onMeasure: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    AdminCard {
+        Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("مساحة تخزين فايربيس"), style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text(
+                        if (loading) step else tr("حجم المستندات الفعلي في Firestore محسوباً من الخادم"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                } else {
+                    GlassIconButton(onClick = onMeasure) {
+                        Icon(Icons.Filled.Refresh, contentDescription = tr("قياس"))
+                    }
+                }
+            }
+            if (report != null) {
+                val quota = com.salman.herbalencyclopedia.data.remote.StorageUsage.FREE_QUOTA_BYTES
+                val fraction = (report.totalBytes.toFloat() / quota).coerceIn(0f, 1f)
+                Text(
+                    formatBytes(report.totalBytes) + " / " + formatBytes(quota),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                )
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    String.format(java.util.Locale.US, "%.2f%%", report.totalBytes * 100.0 / quota) + " " + tr("من الحصة المجانية"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                report.collections.filter { it.docs > 0 || it.error != null }.sortedByDescending { it.bytes }.forEach { c ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(c.name + " · " + c.docs, style = MaterialTheme.typography.bodyMedium)
+                            if (c.inlineImageBytes > 0) {
+                                Text(
+                                    tr("صور مضمّنة") + ": " + formatBytes(c.inlineImageBytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (c.error != null) Text(c.error, style = MaterialTheme.typography.labelSmall, color = colors.danger)
+                        }
+                        Text((if (c.estimated) "≈ " else "") + formatBytes(c.bytes), style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    }
+                }
+                Text(
+                    tr("كاش Firestore على هذا الجهاز") + ": " + formatBytes(report.localFirestoreBytes) + " · " + tr("كاش الصور") + ": " + formatBytes(report.imageCacheBytes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    tr("القياس يقرأ المستندات من الخادم فيُحتسب كقراءات Firestore، والمجموعات الكبيرة تُقدَّر بعينة (≈)"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (!loading) {
+                Text(
+                    tr("اضغط تحديث لقياس المساحة"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

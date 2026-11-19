@@ -81,3 +81,8 @@
 - Added: data/remote/CatalogFile.kt (parse, inspect, read from Uri), ui/components/ManualCatalogImport.kt (pick JSON, test result dialog, load), AppViewModel.importCatalogFromJson (parses, saves with saveCatalogCache, updates state).
 - Shown when the first Firebase fetch fails: splash first-run failure state and HomeScreen ErrorView. Later Firebase syncs overwrite the imported data normally.
 - Check: no references to CatalogCdn remain; the JSON file is the harbs-backup.json produced by the admin backup button.
+
+## firebase-storage-panel-and-smoothness
+- Added StorageUsage (data/remote) and StorageUsageCard (full AdminToolsScreen): measures real Firestore document sizes per collection from the server using Firestore's documented size formula, flags inline data:image bytes, extrapolates from a 150-doc sample when a collection has over 500 docs (marked with an approx sign), shows % of the 1 GiB free quota plus local Firestore cache and image cache sizes. Reads count toward Firestore quota, so it only runs on tap.
+- Smoothness: AppMotion durations shortened (Quick 200, Standard 320, Slow 440), Coil crossfade 150ms, SearchScreen sectionItems filters merged into one partition pass. R8, baseline profile, list keys and eco mode were already in place.
+- Not measurable from the client: Firebase Storage bucket (not used), billing usage; Firestore size is an estimate by the documented formula.
