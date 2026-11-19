@@ -22,18 +22,15 @@ class DeviceStatsRepository(
 
     private fun collection() = db.collection("devices")
 
-    suspend fun pingDevice(uid: String, edition: String = "public", versionName: String = "", versionCode: Int = 0) {
-        val doc = collection().document(uid)
-        val snapshot = runCatching { doc.get().await() }.getOrNull()
+    suspend fun pingDevice(deviceId: String, edition: String = "public", versionName: String = "", versionCode: Int = 0, first: Boolean = false) {
         val data: HashMap<String, Any?> = hashMapOf(
             "last_seen" to FieldValue.serverTimestamp(),
             "edition" to edition,
             "app_version" to versionName,
             "version_code" to versionCode
         )
-        val needsFirstSeen = snapshot != null && (!snapshot.exists() || snapshot.getTimestamp("first_seen") == null)
-        if (needsFirstSeen) data["first_seen"] = FieldValue.serverTimestamp()
-        doc.set(data, SetOptions.merge()).await()
+        if (first) data["first_seen"] = FieldValue.serverTimestamp()
+        collection().document(deviceId).set(data, SetOptions.merge()).await()
     }
 
     private suspend fun publicDevices(force: Boolean = false): List<PublicDevice> {

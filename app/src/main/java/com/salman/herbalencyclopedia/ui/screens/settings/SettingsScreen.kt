@@ -120,7 +120,9 @@ fun SettingsScreen(
     onSemoClick: () -> Unit = {},
     onClearFavorites: () -> Unit = {},
     glassLevel: Int = 3,
-    onGlassLevelChange: (Int) -> Unit = {}
+    onGlassLevelChange: (Int) -> Unit = {},
+    amoled: Boolean = false,
+    onAmoledChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
@@ -224,6 +226,15 @@ fun SettingsScreen(
                                 if (i > 0) SettingsDivider()
                                 row()
                             }
+                            SettingsDivider()
+                            SwitchRow(
+                                icon = Icons.Filled.Brightness6,
+                                iconTint = Color(0xFF455A64),
+                                title = tr("أسود حقيقي (AMOLED)"),
+                                subtitle = tr("خلفية سوداء كاملة في الوضع الداكن لتوفير البطارية"),
+                                checked = amoled,
+                                onCheckedChange = onAmoledChange
+                            )
                         }
                     }
                 }

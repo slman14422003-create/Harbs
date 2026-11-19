@@ -51,6 +51,7 @@ class PreferencesRepository(private val context: Context) {
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val FONT_SCALE = intPreferencesKey("font_scale")
         val GLASS_LEVEL = intPreferencesKey("glass_level")
+        val AMOLED = androidx.datastore.preferences.core.booleanPreferencesKey("amoled")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val RECENT_HERBS = stringPreferencesKey("recent_herbs")
         val HERBS_TAB = androidx.datastore.preferences.core.intPreferencesKey("herbs_tab")
@@ -123,6 +124,8 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val fontScale: Flow<Int> = prefFlow { it[Keys.FONT_SCALE] ?: 0 }
+
+    val amoled: Flow<Boolean> = prefFlow { it[Keys.AMOLED] ?: false }
 
     val glassLevel: Flow<Int> = prefFlow { (it[Keys.GLASS_LEVEL] ?: 3).coerceIn(0, 4) }
 
@@ -197,6 +200,7 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[Keys.USE_DYNAMIC_COLOR] = enabled }
     }
 
+    suspend fun setAmoled(enabled: Boolean) { context.dataStore.edit { it[Keys.AMOLED] = enabled } }
     suspend fun setGlassLevel(level: Int) { context.dataStore.edit { it[Keys.GLASS_LEVEL] = level.coerceIn(0, 4) } }
     suspend fun setFontScale(level: Int) { context.dataStore.edit { it[Keys.FONT_SCALE] = level.coerceIn(0, 4) } }
     suspend fun setThemePalette(palette: ThemePalette) {

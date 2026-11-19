@@ -130,7 +130,19 @@ val HerbalLightScheme: ColorScheme = lightColorScheme(
     surfaceContainerHighest = Color(0xFFE2DECB)
 )
 
-fun appColorsFor(scheme: ColorScheme, designed: Boolean): AppColors {
+fun appColorsFor(scheme: ColorScheme, designed: Boolean, amoled: Boolean = false): AppColors {
+    val base = appColorsBase(scheme, designed)
+    return if (amoled && base.isDark) {
+        base.copy(
+            backgroundTop = Color.Black,
+            backgroundBottom = Color(0xFF05050A),
+            cardLow = Color(0xFF0E0E13),
+            cardHigh = Color(0xFF15151B)
+        )
+    } else base
+}
+
+private fun appColorsBase(scheme: ColorScheme, designed: Boolean): AppColors {
     val dark = scheme.background.luminance() < 0.5f
     return if (designed && dark) {
         AppColors(

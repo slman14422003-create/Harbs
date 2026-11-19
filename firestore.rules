@@ -158,9 +158,11 @@ service cloud.firestore {
     }
 
     match /feedback/{feedbackId} {
-      allow create: if isSignedIn()
-        && request.resource.data.sender_uid == request.auth.uid
-        && !exists(/databases/$(database)/documents/blocked_users/$(request.auth.uid))
+      allow create: if isString(request.resource.data.sender_uid, 64)
+        && request.resource.data.sender_uid.size() >= 8
+        && (request.auth == null || request.resource.data.sender_uid == request.auth.uid
+            || request.resource.data.sender_uid.size() == 32)
+        && !exists(/databases/$(database)/documents/blocked_users/$(request.resource.data.sender_uid))
         && isString(request.resource.data.message, 5000)
         && request.resource.data.message.size() > 0
         && isOptString(request.resource.data, 'target_type', 100)
@@ -171,15 +173,13 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    match /devices/{uid} {
-      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
-      allow create, update: if isSignedIn()
-        && request.auth.uid == uid
+    match /devices/{deviceId} {
+      allow get, list, delete: if isAdmin();
+      allow create, update: if deviceId.size() >= 8
+        && deviceId.size() <= 64
         && isOptString(request.resource.data, 'edition', 20)
         && isOptString(request.resource.data, 'app_version', 50)
         && (!('version_code' in request.resource.data) || request.resource.data.version_code is int);
-      allow list: if isAdmin();
-      allow delete: if isAdmin();
     }
 
     match /crash_logs/{logId} {

@@ -153,10 +153,11 @@ fun HerbalEncyclopediaTheme(
     dynamicColor: Boolean = false,
     palette: ThemePalette = ThemePalette.HERBAL,
     fontScale: Int = 0,
+    amoled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
 
             val dynamic = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -172,9 +173,22 @@ fun HerbalEncyclopediaTheme(
         else -> lightSchemeFor(palette.light40, palette.secondary40, palette.tertiary40, neutral = palette == ThemePalette.NONE, paper = palette == ThemePalette.PAPER)
     }.animated()
 
+    val colorScheme = if (amoled && darkTheme) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceDim = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF08080C),
+            surfaceContainer = Color(0xFF0E0E13),
+            surfaceContainerHigh = Color(0xFF15151B),
+            surfaceContainerHighest = Color(0xFF1C1C24)
+        )
+    } else baseScheme
+
     val designed = !(dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) && palette == ThemePalette.HERBAL
-    val appColors = remember(colorScheme.background, colorScheme.primary, colorScheme.surfaceContainerHigh, designed) {
-        appColorsFor(colorScheme, designed)
+    val appColors = remember(colorScheme.background, colorScheme.primary, colorScheme.surfaceContainerHigh, designed, amoled) {
+        appColorsFor(colorScheme, designed, amoled)
     }
 
     CompositionLocalProvider(LocalAppColors provides appColors) {

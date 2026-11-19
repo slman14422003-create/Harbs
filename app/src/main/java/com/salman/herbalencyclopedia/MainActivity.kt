@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
             val dynamicColorPref by container.preferencesRepository.dynamicColor.collectAsState(initial = false)
             val fontScale by container.preferencesRepository.fontScale.collectAsState(initial = 0)
             val glassLevel by container.preferencesRepository.glassLevel.collectAsState(initial = 3)
+            val amoled by container.preferencesRepository.amoled.collectAsState(initial = false)
             val themePalette by container.preferencesRepository.themePalette.collectAsState(
                 initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
             )
@@ -175,7 +176,8 @@ class MainActivity : ComponentActivity() {
                     darkTheme = useDark,
                     dynamicColor = dynamicColorPref,
                     palette = themePalette,
-                    fontScale = fontScale
+                    fontScale = fontScale,
+                    amoled = amoled
                 ) {
 
                     CompositionLocalProvider(

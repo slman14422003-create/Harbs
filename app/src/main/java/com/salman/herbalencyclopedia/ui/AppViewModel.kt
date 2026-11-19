@@ -740,24 +740,38 @@ private suspend fun syncCatalogFromServer(
 
     private var pingFailureReported = false
 
+    private fun installId(): String {
+        val prefs = container.appContext.getSharedPreferences("install", android.content.Context.MODE_PRIVATE)
+        val existing = prefs.getString("id", null)
+        if (existing != null) return existing
+        val created = java.util.UUID.randomUUID().toString().replace("-", "")
+        prefs.edit().putString("id", created).apply()
+        return created
+    }
+
+    private suspend fun identityUid(): String {
+        val signedIn = container.authRepository.currentUser?.uid
+        if (signedIn != null) return signedIn
+        val anonymous = withTimeoutOrNull(5000) { container.authRepository.ensureAnonymousUid() }
+        return anonymous ?: installId()
+    }
+
     fun pingDeviceIfDue() {
         if (BuildConfig.HAS_ADMIN) return
         val now = System.currentTimeMillis()
         if (now - lastDevicePingAt < 30 * 60 * 1000L) return
         lastDevicePingAt = now
         viewModelScope.launch {
-            var stage = "auth"
+            val prefs = container.appContext.getSharedPreferences("install", android.content.Context.MODE_PRIVATE)
+            val first = !prefs.getBoolean("registered", false)
             val result = runCatching {
-                var uid = container.authRepository.ensureAnonymousUid()
-                if (uid == null) {
-                    kotlinx.coroutines.delay(1500)
-                    uid = container.authRepository.ensureAnonymousUid()
-                }
-                if (uid == null) error("anonymous sign-in returned no uid: " + (container.authRepository.lastAnonymousError ?: "no error captured"))
-                stage = "firestore"
-                container.deviceStatsRepository.pingDevice(uid, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                val deviceId = identityUid()
+                container.deviceStatsRepository.pingDevice(deviceId, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, first)
             }
-            if (result.isSuccess) flushPendingFeedback()
+            if (result.isSuccess) {
+                if (first) prefs.edit().putBoolean("registered", true).apply()
+                flushPendingFeedback()
+            }
             val failure = result.exceptionOrNull()
             if (failure != null) {
                 lastDevicePingAt = 0L
@@ -765,7 +779,7 @@ private suspend fun syncCatalogFromServer(
                     pingFailureReported = true
                     runCatching {
                         container.crashLogRepository.report(
-                            RuntimeException("device ping failed at " + stage + ": " + failure.javaClass.simpleName + ": " + (failure.message ?: ""), failure),
+                            RuntimeException("device ping failed: " + failure.javaClass.simpleName + ": " + (failure.message ?: ""), failure),
                             BuildConfig.VERSION_NAME,
                             BuildConfig.VERSION_CODE,
                             BuildConfig.FLAVOR,
@@ -898,13 +912,7 @@ private suspend fun syncCatalogFromServer(
     ) {
         viewModelScope.launch {
             try {
-                val senderUid = container.authRepository.currentUser?.uid
-                    ?: withTimeoutOrNull(6000) { container.authRepository.ensureAnonymousUid() }
-                if (senderUid == null) {
-                    feedbackQueue.add(targetType, targetId, targetName, message, senderName)
-                    onDone(true, null)
-                    return@launch
-                }
+                val senderUid = identityUid()
                 withTimeoutOrNull(5000) {
                     container.feedbackRepository.submitFeedback(targetType, targetId, targetName, message, senderName, senderUid)
                     true
