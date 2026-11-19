@@ -1,2 +1,0 @@
-HSPLcom/salman/herbalencyclopedia/**;->**(**)**
-Lcom/salman/herbalencyclopedia/**;
