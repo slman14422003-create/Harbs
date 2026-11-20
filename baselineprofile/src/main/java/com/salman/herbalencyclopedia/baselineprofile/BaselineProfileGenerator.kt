@@ -17,8 +17,14 @@ class BaselineProfileGenerator {
 
     @Test
     fun generate() {
+        val base = "com.salman.herbalencyclopedia"
+        val pm = InstrumentationRegistry.getInstrumentation().context.packageManager
+        fun installed(pkg: String) = try { pm.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
+        // نكهة public لها applicationIdSuffix = ".user" — نختار الحزمة المنصَّبة فعلاً
         val packageName = InstrumentationRegistry.getArguments().getString("targetAppId")
-            ?: "com.salman.herbalencyclopedia"
+            ?.takeIf { it.isNotBlank() }
+            ?: listOf("$base.user", base).firstOrNull { installed(it) }
+            ?: base
         rule.collect(packageName = packageName, includeInStartupProfile = true) {
             pressHome()
             startActivityAndWait()
