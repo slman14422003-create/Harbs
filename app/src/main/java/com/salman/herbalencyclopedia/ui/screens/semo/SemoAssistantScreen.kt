@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.salman.herbalencyclopedia.ui.util.tr
+import com.salman.herbalencyclopedia.ui.util.trData
 import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.SemoPipeline
 import com.salman.herbalencyclopedia.data.ai.SemoReplyPolicy
@@ -582,7 +583,7 @@ private fun ChatBubble(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
-    val display = tr(message.text)
+    val display = if (message.isUser) message.text else trData(message.text)
     val canReveal = !message.isUser && !message.isPlaceholder && !message.streaming && !message.streamed
     val shown = rememberRevealedLength(message.id, display.length, canReveal)
     val visibleText = if (shown >= display.length) display else display.take(shown)

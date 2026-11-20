@@ -1,72 +1,96 @@
 package com.salman.herbalencyclopedia.data.translate
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * عميل بسيط لواجهة ترجمة جوجل "المجانية" غير الرسمية (نفس الواجهة التي
- * يستخدمها امتداد المتصفح ومكتبات الترجمة المجانية المعروفة) — طلب GET
- * عادي بلا مفتاح API وبلا أي اعتماد إضافي (Gson/Retrofit) على المشروع:
- * فقط HttpURLConnection وorg.json المتوفرين أصلاً ضمن Android SDK.
- *
- * ملاحظات مهمة:
- *  - هذه واجهة غير رسمية وغير موثَّقة من جوجل، وقد تتوقف أو يتغيّر شكلها
- *    دون إشعار. عند فشلها [translate] تُعيد null بهدوء، فيستمر التطبيق
- *    بعرض النص الأصلي (عربي) بدل تعطّل الشاشة أو ظهور خطأ للمستخدم.
- *  - لا حاجة لمفتاح حساب أو فوترة، لكنها تخضع لتقييد غير موثَّق لعدد
- *    الطلبات من نفس عنوان IP؛ التخزين المؤقت في [TranslationRepository]
- *    يقلّل الاعتماد عليها لنفس النص لاحقاً.
- */
 object GoogleTranslateService {
+
+    private const val ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    private const val MAX_CHUNK = 1200
+    private const val ATTEMPTS = 3
 
     suspend fun translate(text: String, targetLang: String, sourceLang: String = "ar"): String? =
         withContext(Dispatchers.IO) {
             if (text.isBlank()) return@withContext text
-            runCatching {
-                val encoded = URLEncoder.encode(text, "UTF-8")
-                val url = "https://translate.googleapis.com/translate_a/single" +
-                    "?client=gtx&sl=$sourceLang&tl=$targetLang&dt=t&q=$encoded"
-                val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8_000
-                    readTimeout = 8_000
-                    // مهم جداً: بعض الطلبات لهذه الواجهة غير الرسمية تُرفض أو
-                    // تُحجب (رد فارغ/403) إن لم تحمل ترويسة User-Agent شبيهة
-                    // بمتصفح حقيقي، لأن الطلبات بلا أي User-Agent (وهذا ما
-                    // يرسله HttpURLConnection افتراضياً على أندرويد) تُميَّز
-                    // بسهولة كطلبات آلية. هذا على الأرجح هو السبب الرئيسي وراء
-                    // عدم ترجمة أي بيانات فعلياً رغم أن الكود يعمل بلا أخطاء.
-                    setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                            "Chrome/120.0.0.0 Mobile Safari/537.36"
-                    )
+            val builder = StringBuilder()
+            for (chunk in splitText(text)) {
+                val core = chunk.trim()
+                if (core.isEmpty()) {
+                    builder.append(chunk)
+                    continue
                 }
-                val body = try {
-                    if (connection.responseCode in 200..299) {
-                        connection.inputStream.bufferedReader().use { it.readText() }
-                    } else {
-                        null
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-                body?.let(::parseTranslatedText)
-            }.getOrNull()
+                val lead = chunk.takeWhile { it.isWhitespace() }
+                val trail = chunk.takeLastWhile { it.isWhitespace() }
+                val translated = requestWithRetry(core, targetLang, sourceLang) ?: return@withContext null
+                builder.append(lead).append(translated.trim()).append(trail)
+            }
+            builder.toString()
         }
 
-    /**
-     * شكل الاستجابة: مصفوفة متداخلة مثل
-     * [[["Translated part","Original part",null,null,...], ...], null, "ar"]
-     * — النص الكامل قد يصل مقسّماً لعدة جمل/أجزاء، فنجمعها كلها بالترتيب.
-     */
+    private fun splitText(text: String): List<String> {
+        if (text.length <= MAX_CHUNK) return listOf(text)
+        val pieces = text.split(Regex("(?<=[.!?\u061F\u061B\n])"))
+        val chunks = ArrayList<String>()
+        val current = StringBuilder()
+        for (piece in pieces) {
+            if (piece.length > MAX_CHUNK) {
+                if (current.isNotEmpty()) {
+                    chunks.add(current.toString())
+                    current.clear()
+                }
+                piece.chunked(MAX_CHUNK).forEach { chunks.add(it) }
+                continue
+            }
+            if (current.length + piece.length > MAX_CHUNK) {
+                chunks.add(current.toString())
+                current.clear()
+            }
+            current.append(piece)
+        }
+        if (current.isNotEmpty()) chunks.add(current.toString())
+        return chunks
+    }
+
+    private suspend fun requestWithRetry(text: String, targetLang: String, sourceLang: String): String? {
+        repeat(ATTEMPTS) { attempt ->
+            val result = runCatching { request(text, targetLang, sourceLang) }.getOrNull()
+            if (!result.isNullOrBlank()) return result
+            delay(350L * (attempt + 1))
+        }
+        return null
+    }
+
+    private fun request(text: String, targetLang: String, sourceLang: String): String? {
+        val url = "$ENDPOINT?client=gtx&sl=$sourceLang&tl=$targetLang&dt=t"
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        return try {
+            connection.outputStream.use { it.write(("q=" + URLEncoder.encode(text, "UTF-8")).toByteArray(Charsets.UTF_8)) }
+            if (connection.responseCode in 200..299) {
+                connection.inputStream.bufferedReader().use { it.readText() }.let(::parseTranslatedText)
+            } else {
+                null
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun parseTranslatedText(json: String): String {
-        val root = JSONArray(json)
-        val sentences = root.getJSONArray(0)
+        val sentences = JSONArray(json).getJSONArray(0)
         val builder = StringBuilder()
         for (i in 0 until sentences.length()) {
             val part = sentences.optJSONArray(i) ?: continue

@@ -153,19 +153,41 @@ private val staticDictionary: Map<String, String> = mapOf(
     "الإنجليزية" to "English"
 )
 
-/**
- * يترجم نصاً عربياً ثابتاً إلى الإنجليزية عند اختيار المستخدم للغة
- * الإنجليزية من الإعدادات، وإلا يعيده كما هو دون أي معالجة. يبحث أولاً في
- * القاموس اليدوي أعلاه (فوري وبلا شبكة)، فإن لم يجد النص هناك يستخدم
- * ترجمة جوجل المجانية حيّاً مع تخزين مؤقت محلي دائم (راجع
- * [TranslationRepository]) — يظهر النص العربي الأصلي للحظة قصيرة ريثما
- * تصل الترجمة أول مرة فقط، ثم يتحدّث تلقائياً ويُصبح فورياً في كل مرة تالية.
- */
+private val patternRules: List<Pair<Regex, (MatchResult) -> String>> = listOf(
+    Regex("^(\\d+) عشبة في الموسوعة$") to { m: MatchResult -> "${m.groupValues[1]} herbs in the encyclopedia" },
+    Regex("^(\\d+) عشبة محفوظة$") to { m: MatchResult -> "${m.groupValues[1]} saved herbs" },
+    Regex("^(\\d+) خلطة من الأعشاب$") to { m: MatchResult -> "${m.groupValues[1]} herbal blends" },
+    Regex("^لا توجد نتائج لـ \"(.*)\"$") to { m: MatchResult -> "No results for \"${m.groupValues[1]}\"" },
+    Regex("^حذف \"(.*)\"؟$") to { m: MatchResult -> "Delete \"${m.groupValues[1]}\"?" },
+    Regex("^🧠 يتابع الحديث عن: (.*)$") to { m: MatchResult -> "🧠 Following the conversation about: " + m.groupValues[1].replace(" و", " & ") },
+    Regex("^اسأل عن (.*)$") to { m: MatchResult -> "Ask about " + m.groupValues[1].replace(" أو ", " or ") },
+    Regex("^يفيد إرفاق عشبة أو أكثر \\(حتى (\\d+)\\) .*$") to { m: MatchResult ->
+        "Attaching one or more herbs (up to ${m.groupValues[1]}) helps narrow Semo's answers and lets you ask for an explicit comparison. It's not required to start chatting."
+    }
+)
+
+private fun lookupStatic(arabic: String): String? {
+    staticDictionary[arabic]?.let { return it }
+    extraDictionary[arabic]?.let { return it }
+    for ((regex, build) in patternRules) {
+        val match = regex.matchEntire(arabic) ?: continue
+        return build(match)
+    }
+    return null
+}
+
 @Composable
 fun tr(arabic: String): String {
     val language = LocalAppLanguage.current
     if (language == AppLanguage.ARABIC || arabic.isBlank()) return arabic
-    staticDictionary[arabic]?.let { return it }
+    return lookupStatic(arabic) ?: arabic
+}
+
+@Composable
+fun trData(arabic: String): String {
+    val language = LocalAppLanguage.current
+    if (language == AppLanguage.ARABIC || arabic.isBlank()) return arabic
+    lookupStatic(arabic)?.let { return it }
 
     val context = LocalContext.current
     val repository = remember(context) { TranslationRepository.shared(context) }

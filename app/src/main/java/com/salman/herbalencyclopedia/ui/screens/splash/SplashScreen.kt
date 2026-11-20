@@ -1,8 +1,6 @@
 package com.salman.herbalencyclopedia.ui.screens.splash
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import com.salman.herbalencyclopedia.ui.theme.AppMotion
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,134 +8,75 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.draw.clip
-import com.salman.herbalencyclopedia.ui.SyncProgress
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Spa
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.salman.herbalencyclopedia.ui.util.tr
+import com.salman.herbalencyclopedia.ui.SyncProgress
+import com.salman.herbalencyclopedia.ui.theme.AppMotion
 import com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed
+import com.salman.herbalencyclopedia.ui.util.tr
 import kotlinx.coroutines.delay
 
-/** الحد الأدنى لعرض المرحلة الثانية (النص + النقاط) قبل التحقق من جهوزية البيانات. */
 private const val SPLASH_MIN_STAGE2_MS = 900L
-
-/**
- * حد أقصى إضافي (بعد الحد الأدنى) لانتظار بيانات الموسوعة الفعلية —
- * تحوّطاً من تعليق شاشة البداية للأبد لو تأخرت الشبكة أو انعدم الاتصال؛
- * بعد هذه المهلة يُكمَل المستخدم إلى الشاشة الرئيسية بغض النظر، والتي
- * تملك أصلاً مؤشر تحميل/خطأ خاصاً بها.
- */
 private const val SPLASH_MAX_EXTRA_WAIT_MS = 3500L
 private const val SPLASH_AUTO_RETRY_MS = 6000L
-// سقف صلب لانتظار أول تشغيل: بعده ننتقل للرئيسية (المزامنة تكمل بالخلفية وتظهر
-// البيانات تلقائياً) بدل التعليق للأبد عند 100% أو "جارٍ الاتصال".
 private const val SPLASH_FIRST_RUN_MAX_WAIT_MS = 120_000L
 private const val SPLASH_FIRST_RUN_STALL_MS = 25_000L
 private const val SPLASH_COMPLETE_HOLD_MS = 500L
 private const val SPLASH_FIRST_RUN_MIN_SHOW_MS = 9000L
 
-/**
- * شاشة البداية المخصصة داخل Compose (تظهر بعد شاشة النظام
- * Theme.HerbalEncyclopedia.Splash القصيرة، والتي أصبحت الآن متحركة فعلياً
- * أيضاً — راجع avd_splash_icon.xml وthemes.xml). أُعيد تصميمها لتعطي طابعاً
- * نباتياً هادئاً وفخماً: خلفية متدرّجة، وميض عضوي خلف الأيقونة، أوراق
- * زخرفية خافتة في الزوايا، وظهور متتابع للعناصر بدل ظهورها دفعة واحدة.
- *
- * ═══ إصلاح: الألوان لم تكن "حسب ثيم التطبيق" فعلياً ═══
- * كانت كل ألوان هذه الشاشة (الخلفية، توهّج الشعار، لون الأيقونة) أخضراً
- * ثابتاً مكتوباً يدوياً بصرف النظر تماماً عن لوحة الألوان التي يختارها
- * المستخدم فعلياً من الإعدادات (9 لوحات مختلفة في [ThemePalette] — أزرق،
- * بنفسجي، برتقالي...) أو عن تفعيله "الألوان الديناميكية" (Material You)،
- * رغم أن هذه الشاشة تقع أصلاً *داخل* HerbalEncyclopediaTheme (راجع
- * HerbalNavGraph/MainActivity) وتملك وصولاً كاملاً لـMaterialTheme.colorScheme
- * الصحيح فعلياً — أي أن أول شيء يراه المستخدم عند كل فتح للتطبيق كان
- * يخالف هويته اللونية التي اختارها بنفسه. الآن كل الألوان مُشتقة من
- * [MaterialTheme.colorScheme] (primary/tertiary) فتتبدّل تلقائياً مع أي
- * لوحة، مع الوضع الليلي/النهاري، ومع الألوان الديناميكية أيضاً. التدرّج
- * يُعتّم تدريجياً نحو الأسود (بدل التلاشي نحو سطح فاتح كما كان سابقاً عبر
- * colorScheme.surface، الذي يصبح شبه أبيض في الوضع النهاري ويُضعف تباين
- * النص الأبيض عليه) لضمان تباين كافٍ للنص في كل لوحة ووضع معاً دون استثناء.
- *
- * ═══ إضافة: حركة مستمرة بدل ثبات بعد الظهور ═══
- * سابقاً، بعد انتهاء حركة الدخول (تكبّر + تلاشي)، كانت شارة الشعار والأوراق
- * الزخرفية تجمد تماماً بلا أي حركة إضافية طوال بقية عرض الشاشة (فقط توهّج
- * الشفافية والنقاط الثلاث كانتا متحركتين). الآن تطفو الشارة بهدوء لأعلى
- * وأسفل ([badgeBob]) وتتمايل الأوراق الزخرفية بلطف ([leafSway])، بنفس مبدأ
- * إيقاف الحركات اللانهائية في الوضع الاقتصادي المتّبع أصلاً في بقية الشاشة.
- *
- * ═══ إصلاح: الحركات اللانهائية هنا لا تراعي معدّل التحديث الفعلي ═══
- * التوهّج (glowAlpha) وطفوّ الشارة (badgeBob) وتمايل الأوراق (leafSway)
- * والنقاط الثلاث (LoadingDots) كانت كلها تُشغَّل بشرط واحد فقط: اختيار
- * المستخدم "أداء عالٍ" (highQuality)، بخلاف بقية حركات التطبيق المتصلة
- * (staggeredEntrance/entranceFade في Animations.kt، فقاعة "سيمو يكتب…"،
- * انتقالات التنقّل بين الشاشات) التي تحترم أيضاً [rememberSmoothMotionAllowed]
- * — أي تتوقف تلقائياً حين يكون معدّل التحديث الفعلي الحالي أقل من 60Hz، سواء
- * لأن الجهاز ضعيف أصلاً أو لأن توفير الطاقة/التحكّم الحراري أرجعا الوضع
- * الفعلي لاقتصادي مؤقتاً. وبما أن شاشة البداية هي أول ما يراه كل مستخدم عند
- * كل فتح للتطبيق، كانت هذا الاستثناء يعني أربع حركات لانهائية بلا فائدة
- * بصرية تُذكر تحديداً على الأجهزة التي تحتاج أقل حِمل ممكن. الآن تستخدم نفس
- * الإشارة الموحّدة [smoothMotionAllowed] بدل [highQuality] وحدها لهذا القرار
- * تحديداً (يبقى [highQuality] Boolean قديم لكن لم يعد يُستخدم في هذا الملف).
- * كما تُوحَّد كل حركات fadeIn/scaleIn/slideIn هنا على منحنى [AppMotion.Smooth]
- * بدل ترك بعضها بمنحنى Compose الافتراضي (FastOutSlowInEasing) الذي كان
- * يخلق إحساساً بعدم التناسق داخل نفس تتابع الظهور.
- *
- * [isDataReady] تحسين لتجربة أول تشغيل بعد التثبيت تحديداً: سابقاً كانت
- * الشاشة تنتقل دوماً بعد مهلة ثابتة (١٫٧٥ ثانية) بغض النظر عن وصول بيانات
- * الموسوعة من Firestore أم لا، فكان أول تثبيت (بلا أي كاش محلي بعد) يهبط
- * غالباً على شاشة رئيسية فارغة يتبعها مؤشر تحميل منفصل هناك — انتقال أقل
- * سلاسة من الاستمرار بحركة شاشة البداية نفسها لبضع لحظات إضافية فقط. الآن
- * تنتظر الشاشة (بعد حدها الأدنى الثابت [SPLASH_MIN_STAGE2_MS] الذي يضمن
- * ظهور الحركة كاملة دوماً) حتى [isDataReady] تصبح `true`، بحد أقصى
- * [SPLASH_MAX_EXTRA_WAIT_MS] كي لا تتعلّق الشاشة بلا نهاية عند انعدام
- * الاتصال. القيمة الافتراضية `true` تُبقي الاستخدام القديم (بلا تمرير هذه
- * الوسيطة) يعمل تماماً كما كان.
- */
 @Composable
 fun SplashScreen(
     onFinished: () -> Unit,
@@ -148,70 +87,11 @@ fun SplashScreen(
     onImportFile: ((String, (Boolean, String?) -> Unit) -> Unit)? = null
 ) {
     var stage by remember { mutableStateOf(0) }
-    // يصبح true فقط إذا انتهى الحد الأدنى الثابت لعرض الحركة
-    // ([SPLASH_MIN_STAGE2_MS]) والبيانات لا تزال غير جاهزة - أي أن الشاشة
-    // تنتظر فعلياً استجابة الشبكة الآن (أبرز ما يحدث في أول تشغيل بعد
-    // التثبيت مباشرة، بلا أي كاش محلي بعد)، لا مجرّد المدة الجمالية الثابتة
-    // لحركة الدخول. يُستخدم أدناه لعرض مؤشر ونص "جاري تحميل البيانات"
-    // صريحين بدل النقاط الثلاث العامة، فيعرف المستخدم فعلياً أن التطبيق
-    // يجلب بيانات الموسوعة لا أنه معلّق بلا سبب.
     var waitingForData by remember { mutableStateOf(false) }
-    // يجمع اختيار المستخدم (وضع الأداء) مع معدّل التحديث الفعلي الحالي —
-    // راجع التوثيق أعلاه. هذا ما يقرر تشغيل الحركات اللانهائية الأربع أدناه
-    // بدل [PerformanceMode.isHighQuality] وحدها.
     val smoothMotionAllowed = rememberSmoothMotionAllowed()
-    val dataReadyState = androidx.compose.runtime.rememberUpdatedState(isDataReady && (hasData || !syncProgress.firstRun) && !syncProgress.failed)
-    val progressState = androidx.compose.runtime.rememberUpdatedState(syncProgress)
-    val retryState = androidx.compose.runtime.rememberUpdatedState(onRetry)
-
-    val iconScale by animateFloatAsState(
-        targetValue = if (stage >= 1) 1f else 0.6f,
-        animationSpec = tween(700, easing = AppMotion.Smooth),
-        label = "logoScale"
-    )
-
-    // التوهّج العضوي المتنفس حركة لانهائية — تُستبعد حين لا يُسمح بحركة
-    // متصلة سلسة (وضع اقتصادي، أو معدّل تحديث فعلي أقل من 60Hz) فتبقى شاشة
-    // البداية خفيفة تماماً على الأجهزة الضعيفة.
-    val glowAlpha = if (smoothMotionAllowed) {
-        val infiniteTransition = rememberInfiniteTransition(label = "glow")
-        val animated by infiniteTransition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 0.6f,
-            animationSpec = infiniteRepeatable(tween(1400, easing = AppMotion.Smooth), RepeatMode.Reverse),
-            label = "glowAlpha"
-        )
-        animated
-        // ملاحظة: نُبقي القيمة كـ State مقروءة أدناه بنفس الاسم.
-    } else 0.4f
-
-    // طفوّ خفيف مستمر للشارة (شعار + الزجاج المحيط به معاً) — يمنحها إحساس
-    // "حيّة" بدل التجمّد التام بعد حركة الدخول. سعة الحركة صغيرة عمداً (±5dp)
-    // كي تبقى أنيقة وهادئة لا مشتّتة. تُستبعد كلياً حين لا يُسمح بحركة متصلة
-    // سلسة (نفس شرط [glowAlpha] أعلاه).
-    val badgeBob = if (smoothMotionAllowed) {
-        val bobTransition = rememberInfiniteTransition(label = "badgeBob")
-        val animated by bobTransition.animateFloat(
-            initialValue = -5f,
-            targetValue = 5f,
-            animationSpec = infiniteRepeatable(tween(1900, easing = AppMotion.Smooth), RepeatMode.Reverse),
-            label = "badgeBobOffset"
-        )
-        animated
-    } else 0f
-
-    // تمايل بسيط جداً لأوراق الزخرفة في الزوايا (±3 درجات حول زاويتها
-    // الأصلية) — نفس شرط التوقف أعلاه.
-    val leafSway = if (smoothMotionAllowed) {
-        val swayTransition = rememberInfiniteTransition(label = "leafSway")
-        val animated by swayTransition.animateFloat(
-            initialValue = -3f,
-            targetValue = 3f,
-            animationSpec = infiniteRepeatable(tween(5000, easing = AppMotion.Smooth), RepeatMode.Reverse),
-            label = "leafSwayAngle"
-        )
-        animated
-    } else 0f
+    val dataReadyState = rememberUpdatedState(isDataReady && (hasData || !syncProgress.firstRun) && !syncProgress.failed)
+    val progressState = rememberUpdatedState(syncProgress)
+    val retryState = rememberUpdatedState(onRetry)
 
     LaunchedEffect(Unit) {
         val startedAt = System.currentTimeMillis()
@@ -260,226 +140,310 @@ fun SplashScreen(
         onFinished()
     }
 
-    // ألوان الشاشة كاملة مُشتقّة الآن من ثيم التطبيق الفعلي (راجع التوثيق
-    // أعلاه) بدل أخضر ثابت — فتطابق أي لوحة يختارها المستخدم أو الألوان
-    // الديناميكية تلقائياً، في الوضعين الليلي والنهاري معاً.
-    //
-    // إصلاح: كان heroTop = scheme.primary مباشرة بلا أي مزج نحو الأسود، فإذا
-    // كان primary فاتحاً (كثير الحدوث تحديداً مع الألوان الديناميكية على
-    // خلفية شاشة رئيسية فاتحة، أو مع بعض اللوحات في الوضع النهاري) كانت
-    // الشاشة كلها تبدو فاتحة بصرف النظر عن هوية أغمق — عكس طابع "شاشة
-    // بداية داكنة" الذي يفترضه التصميم (نص أبيض، أوراق شبه شفافة بيضاء).
-    // الآن الأعلى نفسه يُمزج نحو الأسود بنسبة ثابتة، فتبقى الشاشة داكنة
-    // دوماً (أسود أساساً) مع لون التطبيق كصبغة واضحة فوقه، بدل الاعتماد على
-    // كون primary غامقاً بالصدفة.
     val scheme = MaterialTheme.colorScheme
-    val heroTop = lerp(scheme.primary, Color.Black, 0.35f)
-    val heroMid = lerp(lerp(scheme.primary, scheme.tertiary, 0.5f), Color.Black, 0.55f)
-    val heroBottom = Color.Black
-    val compact = syncProgress.firstRun
+    val top = lerp(scheme.primary, Color.Black, 0.28f)
+    val bottom = lerp(scheme.primary, Color.Black, 0.72f)
+    val glowColor = scheme.inversePrimary
 
-    Box(
+    val glow = if (smoothMotionAllowed) {
+        val transition = rememberInfiniteTransition(label = "splashGlow")
+        val animated by transition.animateFloat(
+            initialValue = 0.22f,
+            targetValue = 0.36f,
+            animationSpec = infiniteRepeatable(tween(2600, easing = AppMotion.Smooth), RepeatMode.Reverse),
+            label = "splashGlowAlpha"
+        )
+        animated
+    } else 0.28f
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(heroTop, heroMid, heroBottom))),
-        contentAlignment = Alignment.Center
-    ) {
-        // زخرفة أوراق خافتة في الزوايا لإعطاء عمق نباتي بلا إلهاء عن المحتوى.
-        Icon(
-            imageVector = Icons.Filled.Spa,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.08f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = (-28).dp, y = 36.dp)
-                .size(150.dp)
-                .rotate(-18f + leafSway)
-        )
-        Icon(
-            imageVector = Icons.Filled.Spa,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.07f),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 30.dp, y = (-24).dp)
-                .size(190.dp)
-                .rotate(154f - leafSway)
-        )
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.graphicsLayer { translationY = badgeBob.dp.toPx() }
-            ) {
-                // وميض عضوي متنفس خلف الشعار، بلون ثانوي/ثالث من الثيم
-                // (inversePrimary مصمَّم أصلاً ليبرز فوق أسطح بلون Primary).
-                Box(
-                    modifier = Modifier
-                        .size(if (compact) 96.dp else 150.dp)
-                        .scale(iconScale)
-                        .background(scheme.inversePrimary.copy(alpha = glowAlpha * 0.35f), CircleShape)
+            .background(Brush.verticalGradient(listOf(top, bottom)))
+            .drawBehind {
+                val center = Offset(size.width * 0.5f, size.height * 0.34f)
+                val radius = size.maxDimension * 0.55f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(glowColor.copy(alpha = glow), Color.Transparent),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
                 )
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = stage >= 1,
-                    enter = fadeIn(tween(550, easing = AppMotion.Smooth)) + scaleIn(tween(700, easing = AppMotion.Smooth), initialScale = 0.6f)
-                ) {
-                    com.salman.herbalencyclopedia.ui.components.LiquidGlassSurface(
-                        shape = CircleShape,
-                        modifier = Modifier.size(if (compact) 72.dp else 108.dp),
-                        tint = Color.White,
-                        glowColor = scheme.tertiary,
-                        borderAlpha = 0.4f
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Spa,
-                                contentDescription = null,
-                                modifier = Modifier.size(if (compact) 36.dp else 54.dp),
-                                tint = scheme.primary
-                            )
-                        }
-                    }
-                }
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.04f),
+                    radius = size.minDimension * 0.42f,
+                    center = Offset(size.width * 0.95f, size.height * 0.05f)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.035f),
+                    radius = size.minDimension * 0.5f,
+                    center = Offset(size.width * 0.02f, size.height * 0.97f)
+                )
             }
+    ) {
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        val wide = screenWidth >= 720.dp || screenWidth > screenHeight
+        val firstRun = syncProgress.firstRun
+        val tall = screenHeight >= 760.dp
 
-            Spacer(Modifier.height(if (compact) 12.dp else 30.dp))
-
-            AnimatedVisibility(
-                visible = stage >= 2,
-                enter = fadeIn(tween(600, easing = AppMotion.Smooth)) + slideInVertically(tween(600, easing = AppMotion.Smooth)) { it / 3 }
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = tr("موسوعة الأعشاب"),
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    if (!compact) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = tr("دليلك الطبيعي للمعرفة بالأعشاب"),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(if (compact) 14.dp else 34.dp))
-
-            if (compact) {
-                AnimatedVisibility(
-                    visible = stage >= 2,
-                    enter = fadeIn(tween(600, delayMillis = 150, easing = AppMotion.Smooth)) +
-                        slideInVertically(tween(600, delayMillis = 150, easing = AppMotion.Smooth)) { it / 5 }
-                ) {
-                    SetupShowcase(
-                        smoothMotionAllowed = smoothMotionAllowed,
-                        modifier = Modifier.padding(horizontal = 24.dp)
-                    )
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-
-            AnimatedVisibility(
-                visible = stage >= 2,
-                enter = fadeIn(tween(600, delayMillis = 200, easing = AppMotion.Smooth))
-            ) {
-                // أثناء الانتظار الفعلي لبيانات الشبكة (waitingForData)
-                // نستبدل النقاط الثلاث العامة بدائرة تحميل + نص صريح "جاري
-                // تحميل البيانات"، حتى لا يبدو التطبيق معلّقاً بلا سبب واضح
-                // في أول تشغيل بعد التثبيت تحديداً (حيث لا كاش محلي بعد
-                // والانتظار الفعلي للشبكة أطول من بقية الحالات). بمجرد وصول
-                // البيانات (أو التوقف عن الانتظار) تعود الشاشة لتنتقل
-                // للرئيسية عبر onFinished في LaunchedEffect أعلاه كالمعتاد.
-                if (syncProgress.firstRun) {
-                    FirstRunProgress(
-                        progress = syncProgress,
-                        smoothMotionAllowed = smoothMotionAllowed,
-                        onRetry = onRetry,
-                        onImportFile = onImportFile
-                    )
-                } else AnimatedContent(
-                    targetState = waitingForData,
-                    transitionSpec = { fadeIn(tween(300, easing = AppMotion.Smooth)) togetherWith fadeOut(tween(150, easing = AppMotion.Smooth)) },
-                    label = "splashLoadingIndicator"
-                ) { waiting ->
-                    if (waiting) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                strokeWidth = 2.5.dp,
-                                color = Color.White
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = tr("جاري تحميل البيانات..."),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.9f)
-                            )
-                        }
-                    } else {
-                        LoadingDots(smoothMotionAllowed = smoothMotionAllowed)
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = stage >= 2,
-            enter = fadeIn(tween(700, delayMillis = 250, easing = AppMotion.Smooth)),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            Text(
-                text = "HERBAL ENCYCLOPEDIA",
-                style = MaterialTheme.typography.labelSmall,
-                letterSpacing = 2.2.sp,
-                color = Color.White.copy(alpha = 0.65f)
-            )
+            if (firstRun) {
+                FirstRunLayout(
+                    stage = stage,
+                    wide = wide,
+                    screenWidth = screenWidth,
+                    screenHeight = screenHeight,
+                    smoothMotionAllowed = smoothMotionAllowed,
+                    syncProgress = syncProgress,
+                    onRetry = onRetry,
+                    onImportFile = onImportFile
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    BrandBadge(stage = stage, size = if (tall) 132.dp else 108.dp)
+                    Spacer(Modifier.height(if (tall) 32.dp else 22.dp))
+                    BrandTitle(stage = stage, large = tall, showTagline = true)
+                    Spacer(Modifier.height(if (tall) 44.dp else 30.dp))
+                    AnimatedVisibility(
+                        visible = stage >= 2,
+                        enter = fadeIn(tween(600, delayMillis = 200, easing = AppMotion.Smooth))
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .width(112.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.18f)
+                            )
+                            if (waitingForData) {
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = tr("جاري تحميل البيانات..."),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = stage >= 2 && !firstRun,
+                enter = fadeIn(tween(700, delayMillis = 250, easing = AppMotion.Smooth)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp)
+            ) {
+                Text(
+                    text = "HERBAL ENCYCLOPEDIA",
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 2.4.sp,
+                    color = Color.White.copy(alpha = 0.5f)
+                )
+            }
         }
     }
 }
 
-/**
- * نبضات النقاط الثلاث تتوقف الآن تحت نفس شرط بقية الحركات اللانهائية في
- * هذا الملف: [smoothMotionAllowed] (وضع الأداء + معدّل التحديث الفعلي معاً)،
- * لا اختيار وضع الأداء وحده. في الحالتين تظهر النقاط بسطوع ثابت متدرّج بدل
- * النبض المتحرك — نفس الشكل تقريباً بلا أي تكلفة حركة إضافية.
- */
 @Composable
-private fun LoadingDots(smoothMotionAllowed: Boolean) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (smoothMotionAllowed) {
-            val transition = rememberInfiniteTransition(label = "dots")
-            repeat(3) { index ->
-                val alpha by transition.animateFloat(
-                    initialValue = 0.3f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(600, delayMillis = index * 160, easing = AppMotion.Smooth),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "dotAlpha$index"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(Color.White.copy(alpha = alpha), CircleShape)
+private fun BrandBadge(stage: Int, size: Dp) {
+    val scale by animateFloatAsState(
+        targetValue = if (stage >= 1) 1f else 0.7f,
+        animationSpec = tween(700, easing = AppMotion.Smooth),
+        label = "badgeScale"
+    )
+    val scheme = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = stage >= 1,
+        enter = fadeIn(tween(550, easing = AppMotion.Smooth)) + scaleIn(tween(700, easing = AppMotion.Smooth), initialScale = 0.7f)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size * 1.5f)) {
+            Box(
+                modifier = Modifier
+                    .size(size * 1.5f * scale)
+                    .background(Color.White.copy(alpha = 0.07f), CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .size(size * 1.22f * scale)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color.White, lerp(Color.White, scheme.inversePrimary, 0.35f)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Spa,
+                    contentDescription = null,
+                    modifier = Modifier.size(size * 0.5f),
+                    tint = scheme.primary
                 )
             }
-        } else {
-            val staticAlphas = listOf(0.45f, 0.7f, 1f)
-            staticAlphas.forEach { alpha ->
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(Color.White.copy(alpha = alpha), CircleShape)
+        }
+    }
+}
+
+@Composable
+private fun BrandTitle(stage: Int, large: Boolean, showTagline: Boolean) {
+    AnimatedVisibility(
+        visible = stage >= 2,
+        enter = fadeIn(tween(600, easing = AppMotion.Smooth)) + slideInVertically(tween(600, easing = AppMotion.Smooth)) { it / 3 }
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = tr("موسوعة الأعشاب"),
+                style = if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center
+            )
+            if (showTagline) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = tr("دليلك الطبيعي للمعرفة بالأعشاب"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.82f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 32.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun FirstRunLayout(
+    stage: Int,
+    wide: Boolean,
+    screenWidth: Dp,
+    screenHeight: Dp,
+    smoothMotionAllowed: Boolean,
+    syncProgress: SyncProgress,
+    onRetry: () -> Unit,
+    onImportFile: ((String, (Boolean, String?) -> Unit) -> Unit)?
+) {
+    val illustrationHeight = (screenHeight * if (wide) 0.34f else 0.22f).coerceIn(118.dp, 240.dp)
+    val badgeSize = if (screenHeight < 640.dp) 64.dp else 84.dp
+
+    if (wide) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 32.dp, vertical = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(40.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                BrandBadge(stage = stage, size = 96.dp)
+                Spacer(Modifier.height(20.dp))
+                BrandTitle(stage = stage, large = true, showTagline = true)
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                FirstRunContent(
+                    stage = stage,
+                    smoothMotionAllowed = smoothMotionAllowed,
+                    illustrationHeight = illustrationHeight,
+                    syncProgress = syncProgress,
+                    onRetry = onRetry,
+                    onImportFile = onImportFile
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = screenHeight)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            BrandBadge(stage = stage, size = badgeSize)
+            Spacer(Modifier.height(10.dp))
+            BrandTitle(stage = stage, large = false, showTagline = screenHeight >= 700.dp)
+            Spacer(Modifier.height(18.dp))
+            FirstRunContent(
+                stage = stage,
+                smoothMotionAllowed = smoothMotionAllowed,
+                illustrationHeight = illustrationHeight,
+                syncProgress = syncProgress,
+                onRetry = onRetry,
+                onImportFile = onImportFile,
+                modifier = Modifier.widthIn(max = screenWidth)
+            )
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun FirstRunContent(
+    stage: Int,
+    smoothMotionAllowed: Boolean,
+    illustrationHeight: Dp,
+    syncProgress: SyncProgress,
+    onRetry: () -> Unit,
+    onImportFile: ((String, (Boolean, String?) -> Unit) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.widthIn(max = 460.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedVisibility(
+            visible = stage >= 2,
+            enter = fadeIn(tween(600, delayMillis = 150, easing = AppMotion.Smooth)) +
+                slideInVertically(tween(600, delayMillis = 150, easing = AppMotion.Smooth)) { it / 5 }
+        ) {
+            SetupShowcase(
+                smoothMotionAllowed = smoothMotionAllowed,
+                illustrationHeight = illustrationHeight
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        AnimatedVisibility(
+            visible = stage >= 2,
+            enter = fadeIn(tween(600, delayMillis = 250, easing = AppMotion.Smooth))
+        ) {
+            FirstRunProgress(
+                progress = syncProgress,
+                smoothMotionAllowed = smoothMotionAllowed,
+                onRetry = onRetry,
+                onImportFile = onImportFile
+            )
         }
     }
 }
@@ -496,16 +460,6 @@ private fun FirstRunProgress(
         animationSpec = if (smoothMotionAllowed) tween(650, easing = AppMotion.Smooth) else tween(0),
         label = "syncFraction"
     )
-    val shimmer = if (smoothMotionAllowed) {
-        val transition = rememberInfiniteTransition(label = "syncShimmer")
-        val value by transition.animateFloat(
-            initialValue = -0.4f,
-            targetValue = 1.2f,
-            animationSpec = infiniteRepeatable(tween(1300, easing = AppMotion.Smooth), RepeatMode.Restart),
-            label = "syncShimmerOffset"
-        )
-        value
-    } else -1f
     val status = when {
         progress.failed -> tr("تعذّر تحميل البيانات")
         animated < 0.15f -> tr("جاري الاتصال بالخادم...")
@@ -513,55 +467,85 @@ private fun FirstRunProgress(
         animated < 0.98f -> tr("جاري حفظ البيانات...")
         else -> tr("اكتمل التحميل")
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(260.dp)) {
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.09f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(
-            text = "${(animated * 100).toInt()}%",
-            style = MaterialTheme.typography.titleLarge,
+            text = tr("نجهّز الموسوعة لأول مرة"),
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = Color.White,
+            textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(12.dp))
-        BoxWithConstraints(
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = tr("يحدث هذا مرة واحدة فقط"),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${(animated * 100).toInt()}%",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.18f))
+                .background(Color.White.copy(alpha = 0.16f))
         ) {
-            val barWidth = maxWidth
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(barWidth * animated)
+                    .fillMaxWidth(animated)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = if (progress.failed) 0.45f else 0.95f))
-            )
-            if (!progress.failed && animated > 0.02f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(barWidth * 0.28f)
-                        .offset(x = barWidth * shimmer)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Transparent, Color.White.copy(alpha = 0.55f), Color.Transparent)
-                            )
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.White.copy(alpha = if (progress.failed) 0.4f else 0.75f), Color.White.copy(alpha = if (progress.failed) 0.45f else 1f))
                         )
-                )
-            }
+                    )
+            )
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = status,
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.9f)
-        )
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            StepDot(label = tr("الاتصال"), done = animated >= 0.15f)
+            StepDot(label = tr("التحميل"), done = animated >= 0.8f)
+            StepDot(label = tr("الحفظ"), done = animated >= 0.98f)
+        }
         if (progress.failed) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = tr("تحقق من الإنترنت، وسنعيد المحاولة تلقائيًا"),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.75f)
+                color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
@@ -579,5 +563,38 @@ private fun FirstRunProgress(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StepDot(label: String, done: Boolean) {
+    val alpha by animateFloatAsState(
+        targetValue = if (done) 1f else 0.45f,
+        animationSpec = tween(350),
+        label = "stepAlpha"
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = if (done) 0.95f else 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (done) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = alpha)
+        )
     }
 }

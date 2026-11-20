@@ -49,7 +49,7 @@ fun BlendsScreen(
                         icon = Icons.Filled.Blender,
                         iconTint = MaterialTheme.colorScheme.tertiary,
                         title = tr("الخلطات"),
-                        subtitle = "${blends.size} خلطة من الأعشاب"
+                        subtitle = tr("${blends.size} خلطة من الأعشاب")
                     )
                 },
                 navigationIcon = {

@@ -69,27 +69,30 @@ import kotlin.math.sin
 private const val SLIDE_MS = 3200L
 private const val DRAW_MS = 2100
 
-private data class ShowcaseSlide(val title: String, val body: String)
+private data class ShowcaseSlide(val titleAr: String, val bodyAr: String, val titleEn: String, val bodyEn: String)
 
 private val showcaseSlides = listOf(
-    ShowcaseSlide("Discover herbs", "Browse medicinal herbs with clear details, uses and benefits."),
-    ShowcaseSlide("Organized for you", "Every herb sits in a category so you find what you need fast."),
-    ShowcaseSlide("Smart search", "Search by name, symptom or benefit and get instant results."),
-    ShowcaseSlide("Meet Semo", "Your built-in assistant answers questions about herbs and blends."),
-    ShowcaseSlide("Blends and favorites", "Save the herbs you love and explore ready-made natural blends.")
+    ShowcaseSlide(
+        "اكتشف الأعشاب", "تصفّح الأعشاب الطبية مع تفاصيل واضحة عن استخداماتها وفوائدها.",
+        "Discover herbs", "Browse medicinal herbs with clear details, uses and benefits."
+    ),
+    ShowcaseSlide(
+        "منظّمة لأجلك", "كل عشبة ضمن تصنيف لتصل إلى ما تحتاجه بسرعة.",
+        "Organized for you", "Every herb sits in a category so you find what you need fast."
+    ),
+    ShowcaseSlide(
+        "بحث ذكي", "ابحث بالاسم أو العَرَض أو الفائدة واحصل على نتائج فورية.",
+        "Smart search", "Search by name, symptom or benefit and get instant results."
+    ),
+    ShowcaseSlide(
+        "تعرّف على سيمو", "مساعدك المدمج يجيب عن أسئلتك حول الأعشاب والخلطات.",
+        "Meet Semo", "Your built-in assistant answers questions about herbs and blends."
+    ),
+    ShowcaseSlide(
+        "الخلطات والمفضلة", "احفظ أعشابك المفضلة واستكشف خلطات طبيعية جاهزة.",
+        "Blends and favorites", "Save the herbs you love and explore ready-made natural blends."
+    )
 )
-
-@Composable
-private fun trEn(english: String): String {
-    val language = LocalAppLanguage.current
-    if (language == AppLanguage.ENGLISH || english.isBlank()) return english
-    val context = LocalContext.current
-    val repository = remember(context) { TranslationRepository.shared(context) }
-    val translated by produceState(initialValue = english, english, language) {
-        value = repository.translate(english, targetLang = "ar", sourceLang = "en")
-    }
-    return translated
-}
 
 @Composable
 fun SetupShowcase(
@@ -167,7 +170,7 @@ fun SetupShowcase(
             val slide = showcaseSlides[index]
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = trEn(slide.title),
+                    text = if (LocalAppLanguage.current == AppLanguage.ENGLISH) slide.titleEn else slide.titleAr,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -175,7 +178,7 @@ fun SetupShowcase(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = trEn(slide.body),
+                    text = if (LocalAppLanguage.current == AppLanguage.ENGLISH) slide.bodyEn else slide.bodyAr,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center

@@ -59,6 +59,8 @@ data class UiState(
     val error: String? = null
 )
 
+private const val TRANSLATION_BATCH_SIZE = 8
+
 class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
@@ -188,25 +190,37 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                         isLoading = false
                     )
                 }
-                val translated = withContext(Dispatchers.Default) {
-                    Triple(
-                        translateCategories(input.categories, input.language),
-                        translateHerbs(input.herbs, input.language),
-                        translateBlends(input.blends, input.language)
-                    )
-                }
-                val (categories, herbs, blends) = translated
-                HerbCategoryLookup.categoryNames = categories.associate { it.id to it.name }
-                _uiState.value = if (isFirstEmission) {
-                    isFirstEmission = false
-                    _uiState.value.copy(categories = categories, herbs = herbs, blends = blends)
+                if (input.language == AppLanguage.ARABIC) {
+                    HerbCategoryLookup.categoryNames = input.categories.associate { it.id to it.name }
+                    _uiState.value = if (isFirstEmission) {
+                        isFirstEmission = false
+                        _uiState.value.copy(categories = input.categories, herbs = input.herbs, blends = input.blends)
+                    } else {
+                        _uiState.value.copy(
+                            categories = input.categories,
+                            herbs = input.herbs,
+                            blends = input.blends,
+                            isLoading = false
+                        )
+                    }
                 } else {
-                    _uiState.value.copy(
-                        categories = categories,
-                        herbs = herbs,
-                        blends = blends,
-                        isLoading = false
-                    )
+                    val loadingAfter = if (isFirstEmission && input.herbs.isEmpty()) _uiState.value.isLoading else false
+                    isFirstEmission = false
+                    val categories = withContext(Dispatchers.Default) { translateCategories(input.categories, input.language) }
+                    HerbCategoryLookup.categoryNames = categories.associate { it.id to it.name }
+                    _uiState.value = _uiState.value.copy(categories = categories, isLoading = loadingAfter)
+
+                    val done = ArrayList<Herb>(input.herbs.size)
+                    for (batch in input.herbs.chunked(TRANSLATION_BATCH_SIZE)) {
+                        done += withContext(Dispatchers.Default) { translateHerbs(batch, input.language) }
+                        _uiState.value = _uiState.value.copy(
+                            herbs = done + input.herbs.drop(done.size),
+                            isLoading = loadingAfter
+                        )
+                    }
+
+                    val blends = withContext(Dispatchers.Default) { translateBlends(input.blends, input.language) }
+                    _uiState.value = _uiState.value.copy(blends = blends, isLoading = loadingAfter)
                 }
             }
         }
