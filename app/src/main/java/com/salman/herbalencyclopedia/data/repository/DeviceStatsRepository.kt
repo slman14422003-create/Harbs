@@ -23,14 +23,24 @@ class DeviceStatsRepository(
     private fun collection() = db.collection("devices")
 
     suspend fun pingDevice(deviceId: String, edition: String = "public", versionName: String = "", versionCode: Int = 0, first: Boolean = false) {
-        val data: HashMap<String, Any?> = hashMapOf(
+        val data: HashMap<String, Any> = hashMapOf(
             "last_seen" to FieldValue.serverTimestamp(),
             "edition" to edition,
-            "app_version" to versionName,
+            "app_version" to versionName.take(50),
             "version_code" to versionCode
         )
-        if (first) data["first_seen"] = FieldValue.serverTimestamp()
-        collection().document(deviceId).set(data, SetOptions.merge()).await()
+        val ref = collection().document(deviceId)
+        // first_seen may only be written when the document is created (enforced by firestore.rules).
+        db.runTransaction { tx ->
+            val exists = tx.get(ref).exists()
+            if (!exists) {
+                data["first_seen"] = FieldValue.serverTimestamp()
+                tx.set(ref, data)
+            } else {
+                tx.update(ref, data)
+            }
+            null
+        }.await()
     }
 
     private suspend fun publicDevices(force: Boolean = false): List<PublicDevice> {

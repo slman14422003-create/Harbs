@@ -22,37 +22,24 @@ import kotlinx.coroutines.tasks.await
 class FeedbackRepository(
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
-    suspend fun submitFeedback(
-        targetType: String,
-        targetId: String,
-        targetName: String,
-        message: String,
-        senderName: String?,
-        senderUid: String?
-    ) {
+    /**
+     * Idempotent submission: the document id is the queue item's id and the payload (including the
+     * client-side creation time captured when the item was queued) is identical on every retry, so a
+     * retry after a timeout cannot create a duplicate. Identity is taken from the authenticated uid only.
+     */
+    suspend fun submitPending(item: PendingFeedback, senderUid: String) {
         val data: HashMap<String, Any?> = hashMapOf(
-            "target_type" to targetType,
-            "target_id" to targetId,
-            "target_name" to targetName,
-            "message" to message.trim(),
-            "sender_name" to senderName?.trim()?.ifBlank { null },
-            // هوية الجهاز المجهولة — راجع AuthRepository.ensureAnonymousUid
-            // وتعليق Feedback.senderUid. firestore.rules يرفض أي مستند بلا
-            // هذا الحقل (أو بقيمة لا تطابق request.auth.uid)، فهذا هو أساس
-            // آلية الحظر بأكملها.
+            "target_type" to item.targetType,
+            "target_id" to item.targetId,
+            "target_name" to item.targetName,
+            "message" to item.message.trim(),
+            "sender_name" to item.senderName?.trim()?.ifBlank { null },
             "sender_uid" to senderUid,
-            "created_at" to FieldValue.serverTimestamp()
+            "created_at" to com.google.firebase.Timestamp(java.util.Date(item.createdAtMs))
         )
-        db.collection("feedback").add(data).await()
+        db.collection("feedback").document(item.id).set(data).await()
     }
 
-    /**
-     * Live listener, admin-only per firestore.rules — newest feedback first.
-     * كانت أي انقطاعة لحظية أو انتهاء صلاحية توكن يُنهي صندوق الوارد هذا
-     * نهائياً بلا أي مؤشر للأدمن سوى شاشة فارغة، إلى أن يُعاد فتح الشاشة
-     * يدوياً. نفس منطق إعادة المحاولة بتأخير تصاعدي المستخدم في
-     * [HerbRepository.observeCollection] (1s ثم 2s ثم 4s... سقف 30s).
-     */
     fun observeFeedback(): Flow<List<Feedback>> = callbackFlow {
         val registration = db.collection("feedback")
             .orderBy("created_at", Query.Direction.DESCENDING)

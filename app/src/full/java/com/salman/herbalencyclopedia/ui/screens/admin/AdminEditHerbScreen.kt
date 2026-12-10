@@ -25,13 +25,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import androidx.compose.ui.unit.dp
-import com.google.firebase.auth.FirebaseAuth
-import com.salman.herbalencyclopedia.data.image.GithubImageUploader
+import com.salman.herbalencyclopedia.data.image.AppImageStorage
+import com.salman.herbalencyclopedia.data.image.ImageStorageUploader
 import com.salman.herbalencyclopedia.data.image.ImageCompressor
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import com.salman.herbalencyclopedia.ui.util.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,7 +48,9 @@ fun AdminEditHerbScreen(
     var warnings by remember { mutableStateOf(existingHerb?.warnings ?: "") }
     var harms by remember { mutableStateOf(existingHerb?.harms ?: "") }
     var notes by remember { mutableStateOf(existingHerb?.notes ?: "") }
+    var scientificName by remember { mutableStateOf(existingHerb?.scientificName ?: "") }
     var imageUrl by remember { mutableStateOf(existingHerb?.imageUrl ?: "") }
+    var seasons by remember { mutableStateOf(existingHerb?.seasons.orEmpty().toSet()) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
@@ -69,20 +70,20 @@ fun AdminEditHerbScreen(
             // الضغط ينفَّذ الآن على خيط خلفي (راجع ImageCompressor) بدل تجميد
             // الواجهة أثناء معالجة الصور الكبيرة.
             //
-            // نحاول أولاً الرفع الخارجي (GitHub عبر Cloudflare Worker، راجع
-            // GithubImageUploader) لتفريغ مساحة Firestore المجانية من الصور
-            // كلياً؛ أي فشل هنا (بلا إنترنت، الـ Worker متوقف أو غير مُعدّ
-            // بعد، فشل التحقق من الهوية) يرجع null بهدوء، فنعود للتضمين
-            // المحلي القديم (data URL داخل المستند نفسه) بدل تعطيل حفظ
-            // العشبة بالكامل بسبب مشكلة بخدمة رفع خارجية.
+            // نرفع الصورة أولاً إلى Firebase Storage مع تحقق (الحجم وMD5 والرابط) قبل
+            // استعمال الرابط، فتخرج الصورة من مستند Firestore كلياً. أي فشل يُسجَّل
+            // ونعود للتضمين المحلي القديم (data URL) كي لا يتعطل حفظ العشبة.
             coroutineScope.launch {
-                val idToken = runCatching {
-                    FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
-                }.getOrNull()
-
-                val uploadedUrl = idToken?.let { token ->
-                    ImageCompressor.compressToWebpBytes(context, it)?.let { bytes ->
-                        GithubImageUploader.upload(bytes, token)
+                // Verified upload to Firebase Storage (size, MD5 and download URL checked before the URL is used).
+                // On failure the error is logged and the legacy inline data URL is used so saving still works.
+                val uploadedUrl = ImageCompressor.compressToWebpBytes(context, it)?.let { bytes ->
+                    try {
+                        AppImageStorage.uploader.uploadVerified(ImageStorageUploader.FOLDER_HERBS, bytes).url
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("AdminEditHerbScreen", "Storage upload failed, falling back to inline image", e)
+                        null
                     }
                 }
 
@@ -115,6 +116,8 @@ fun AdminEditHerbScreen(
         harms = harms,
         usage = usage,
         notes = notes,
+        scientificName = scientificName.trim(),
+        seasons = com.salman.herbalencyclopedia.data.model.HerbSeasons.normalize(seasons.toList()),
         imageUrl = imageUrl.ifBlank { null }
     )
 
@@ -156,6 +159,10 @@ fun AdminEditHerbScreen(
                 value = name, onValueChange = { name = it },
                 label = tr("اسم العشبة"), singleLine = true
             )
+            AdminTextField(
+                value = scientificName, onValueChange = { scientificName = it.take(300) },
+                label = tr("\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0639\u0644\u0645\u064a"), singleLine = true
+            )
 
             ExposedDropdownMenuBox(
                 expanded = categoryMenuExpanded,
@@ -166,7 +173,7 @@ fun AdminEditHerbScreen(
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(tr("التصنيف")) },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = androidx.compose.ui.res.stringResource(com.salman.herbalencyclopedia.R.string.a11y_choose_category)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -207,6 +214,18 @@ fun AdminEditHerbScreen(
                 value = notes, onValueChange = { notes = it },
                 label = tr("ملاحظات إضافية"), minLines = 3, maxLines = 8
             )
+            Text(tr("مواسم العشبة"), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "winter" to tr("الشتاء"), "spring" to tr("الربيع"), "summer" to tr("الصيف"), "autumn" to tr("الخريف")
+                ).forEach { (tag, label) ->
+                    FilterChip(
+                        selected = tag in seasons,
+                        onClick = { seasons = if (tag in seasons) seasons - tag else seasons + tag },
+                        label = { Text(label) }
+                    )
+                }
+            }
             Text(tr("صورة العشبة"), style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassButton(onClick = { imagePicker.launch("image/*") }, enabled = !isCompressingImage) { Text(tr("اختيار صورة")) }
@@ -235,7 +254,7 @@ fun AdminEditHerbScreen(
                 ) {
                     AsyncImage(
                         model = imageUrl,
-                        contentDescription = null,
+                        contentDescription = androidx.compose.ui.res.stringResource(com.salman.herbalencyclopedia.R.string.a11y_herb_image_preview),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )

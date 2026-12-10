@@ -68,6 +68,7 @@ import com.salman.herbalencyclopedia.ui.theme.AppMotion
 import com.salman.herbalencyclopedia.ui.theme.rememberSmoothMotionAllowed
 import com.salman.herbalencyclopedia.ui.util.tr
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private const val SPLASH_MIN_STAGE2_MS = 900L
 private const val SPLASH_MAX_EXTRA_WAIT_MS = 3500L
@@ -99,7 +100,9 @@ fun SplashScreen(
         stage = 1
         delay(250)
         stage = 2
-        delay(SPLASH_MIN_STAGE2_MS)
+        kotlinx.coroutines.withTimeoutOrNull(SPLASH_MIN_STAGE2_MS) {
+            androidx.compose.runtime.snapshotFlow { dataReadyState.value }.first { it }
+        }
         if (!dataReadyState.value) {
             waitingForData = true
         }

@@ -94,8 +94,6 @@ class MainActivity : ComponentActivity() {
         networkCallback = null
     }
 
-    private val pendingDeepLink = mutableStateOf<String?>(null)
-
     @Volatile
     private var prefsReady = false
 
@@ -122,10 +120,11 @@ class MainActivity : ComponentActivity() {
 
         val container = (application as HerbalApp).container
 
-        lifecycleScope.launch {
-            withTimeoutOrNull(1200L) { runCatching { container.preferencesRepository.darkMode.first() } }
-            prefsReady = true
+        // Load theme preferences once, before the first composition, so there is no default-then-real flicker.
+        kotlinx.coroutines.runBlocking {
+            withTimeoutOrNull(1200L) { runCatching { container.preferencesRepository.preloadTheme() } }
         }
+        prefsReady = true
 
         setContent {
             val appViewModel: AppViewModel = viewModel(factory = AppViewModelFactory(container))
@@ -133,11 +132,11 @@ class MainActivity : ComponentActivity() {
                 pingTarget = appViewModel
                 appViewModel.pingDeviceIfDue()
             }
-            val darkModePref by container.preferencesRepository.darkMode.collectAsState(initial = null)
-            val dynamicColorPref by container.preferencesRepository.dynamicColor.collectAsState(initial = false)
-            val fontScale by container.preferencesRepository.fontScale.collectAsState(initial = 0)
-            val glassLevel by container.preferencesRepository.glassLevel.collectAsState(initial = 3)
-            val amoled by container.preferencesRepository.amoled.collectAsState(initial = false)
+            val darkModePref by container.preferencesRepository.darkMode.collectAsState(initial = container.preferencesRepository.themeSnapshot.darkMode)
+            val dynamicColorPref by container.preferencesRepository.dynamicColor.collectAsState(initial = container.preferencesRepository.themeSnapshot.dynamicColor)
+            val fontScale by container.preferencesRepository.fontScale.collectAsState(initial = container.preferencesRepository.themeSnapshot.fontScale)
+            val glassLevel by container.preferencesRepository.glassLevel.collectAsState(initial = container.preferencesRepository.themeSnapshot.glassLevel)
+            val amoled by container.preferencesRepository.amoled.collectAsState(initial = container.preferencesRepository.themeSnapshot.amoled)
             val themePalette by container.preferencesRepository.themePalette.collectAsState(
                 initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
             )
@@ -148,7 +147,6 @@ class MainActivity : ComponentActivity() {
                 initial = AppLanguage.ARABIC
             )
             val useDark = darkModePref ?: isSystemInDarkTheme()
-            val deepLink by pendingDeepLink
 
             val effectivePerformanceMode = rememberEffectivePerformanceMode(performanceMode)
 
@@ -191,9 +189,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             HerbalNavGraph(
                                 appViewModel = appViewModel,
-                                preferencesRepository = container.preferencesRepository,
-                                pendingDeepLink = deepLink,
-                                onDeepLinkHandled = { pendingDeepLink.value = null }
+                                preferencesRepository = container.preferencesRepository
                             )
                         }
                     }

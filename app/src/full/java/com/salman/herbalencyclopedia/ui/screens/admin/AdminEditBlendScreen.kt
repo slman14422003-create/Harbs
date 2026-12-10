@@ -19,8 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.google.firebase.auth.FirebaseAuth
-import com.salman.herbalencyclopedia.data.image.GithubImageUploader
+import com.salman.herbalencyclopedia.data.image.AppImageStorage
+import com.salman.herbalencyclopedia.data.image.ImageStorageUploader
 import com.salman.herbalencyclopedia.data.image.ImageCompressor
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Herb
@@ -29,7 +29,6 @@ import com.salman.herbalencyclopedia.ui.components.GlassIconButton
 import com.salman.herbalencyclopedia.ui.components.GlassOutlinedButton
 import com.salman.herbalencyclopedia.ui.components.GlassTopBar
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import com.salman.herbalencyclopedia.ui.util.tr
 
 /**
@@ -68,17 +67,19 @@ fun AdminEditBlendScreen(
         uri?.let {
             errorMessage = null
             isCompressingImage = true
-            // نفس منطق AdminEditHerbScreen: نحاول الرفع الخارجي (GitHub عبر
-            // Cloudflare Worker) أولاً لتفريغ Firestore من الصورة كلياً، مع
-            // تراجع تلقائي للتضمين المحلي عند أي فشل بالرفع الخارجي.
+            // نفس منطق AdminEditHerbScreen: رفع موثَّق إلى Firebase Storage أولاً،
+            // مع تراجع للتضمين المحلي (وتسجيل الخطأ) عند أي فشل.
             coroutineScope.launch {
-                val idToken = runCatching {
-                    FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
-                }.getOrNull()
-
-                val uploadedUrl = idToken?.let { token ->
-                    ImageCompressor.compressToWebpBytes(context, it)?.let { bytes ->
-                        GithubImageUploader.upload(bytes, token)
+                // Verified upload to Firebase Storage (size, MD5 and download URL checked before the URL is used).
+                // On failure the error is logged and the legacy inline data URL is used so saving still works.
+                val uploadedUrl = ImageCompressor.compressToWebpBytes(context, it)?.let { bytes ->
+                    try {
+                        AppImageStorage.uploader.uploadVerified(ImageStorageUploader.FOLDER_BLENDS, bytes).url
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("AdminEditBlendScreen", "Storage upload failed, falling back to inline image", e)
+                        null
                     }
                 }
 
@@ -145,7 +146,9 @@ fun AdminEditBlendScreen(
                     )
                     Icon(
                         if (herbPickerExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = null
+                        contentDescription = androidx.compose.ui.res.stringResource(
+                            if (herbPickerExpanded) com.salman.herbalencyclopedia.R.string.a11y_collapse else com.salman.herbalencyclopedia.R.string.a11y_expand
+                        )
                     )
                 }
             }

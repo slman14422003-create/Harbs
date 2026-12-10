@@ -77,7 +77,7 @@ private fun FavoriteButton(isFavorite: Boolean, onToggle: () -> Unit, modifier: 
     ) {
         Icon(
             imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-            contentDescription = null,
+            contentDescription = androidx.compose.ui.res.stringResource(if (isFavorite) com.salman.herbalencyclopedia.R.string.a11y_remove_favorite else com.salman.herbalencyclopedia.R.string.a11y_add_favorite),
             tint = if (isFavorite) MaterialTheme.colorScheme.error else if (onImage) Color.White else MaterialTheme.colorScheme.outline,
             modifier = Modifier.scale(heartScale.value)
         )

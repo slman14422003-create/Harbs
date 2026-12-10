@@ -190,6 +190,7 @@ fun HomeScreen(
     herbs: List<Herb>,
     favoriteIds: Set<String>,
     recentIds: List<String>,
+    searchHits: Map<String, Long> = emptyMap(),
     isLoading: Boolean,
     error: String?,
     isAdmin: Boolean,
@@ -215,8 +216,8 @@ fun HomeScreen(
     val refreshState = rememberPullToRefreshState()
     val refreshing = isLoading && herbs.isNotEmpty()
 
-    val derived by produceState<HomeDerived?>(null, herbs, favoriteIds, recentIds) {
-        value = withContext(Dispatchers.Default) { computeHomeDerived(herbs, favoriteIds, recentIds) }
+    val derived by produceState<HomeDerived?>(null, herbs, favoriteIds, recentIds, searchHits) {
+        value = withContext(Dispatchers.Default) { computeHomeDerived(herbs, favoriteIds, recentIds, searchHits) }
     }
     val herbOfDay = derived?.herbOfDay
     val categoryById = remember(categories) { categories.associateBy { it.id } }
@@ -778,7 +779,7 @@ private class HomeDerived(
     val simoPicks: List<Herb>
 )
 
-private fun computeHomeDerived(herbs: List<Herb>, favoriteIds: Set<String>, recentIds: List<String>): HomeDerived {
+private fun computeHomeDerived(herbs: List<Herb>, favoriteIds: Set<String>, recentIds: List<String>, searchHits: Map<String, Long>): HomeDerived {
     val pool = herbs.filter { !it.imageUrl.isNullOrBlank() }.ifEmpty { herbs }.sortedBy { it.id }
     val herbOfDay = if (pool.isEmpty()) null else {
         val c = Calendar.getInstance()
@@ -787,13 +788,9 @@ private fun computeHomeDerived(herbs: List<Herb>, favoriteIds: Set<String>, rece
     val byId = herbs.associateBy { it.id }
     val recentFavorites = herbs.filter { it.id in favoriteIds }.take(10)
     val recentlyViewed = recentIds.mapNotNull { byId[it] }
-    val season = Calendar.getInstance().get(Calendar.MONTH) / 3
-    val seasonal = herbs.filter { ((it.id.hashCode() ushr 1) % 4) == season }.sortedBy { it.id }.take(10)
-    val mostSearched = herbs.sortedByDescending { it.benefits.length + it.usage.length }.take(10)
-    val seen = (favoriteIds + recentIds).toSet()
-    val liked = (favoriteIds.toList() + recentIds).mapNotNull { byId[it]?.categoryId }.filter { it.isNotBlank() }.toSet()
-    val related = herbs.filter { it.id !in seen && it.categoryId in liked }
-    val rest = herbs.filter { it.id !in seen && it.categoryId !in liked }.sortedBy { it.id.hashCode() }
-    val simoPicks = (related + rest).take(10)
+    val season = com.salman.herbalencyclopedia.data.model.HerbSeasons.forMonth(Calendar.getInstance().get(Calendar.MONTH))
+    val seasonal = HomeSelection.seasonal(herbs, season)
+    val mostSearched = HomeSelection.mostSearched(herbs, searchHits)
+    val simoPicks = HomeSelection.picks(herbs, favoriteIds, recentIds)
     return HomeDerived(herbOfDay, recentFavorites, recentlyViewed, seasonal, mostSearched, simoPicks)
 }

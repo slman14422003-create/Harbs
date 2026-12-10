@@ -88,9 +88,11 @@ class CrashLogRepository(
         }
     }
 
-    /** يمسح كل السجلات — زر "مسح السجل" بلوحة الإدمن. */
+    /**
+     * يمسح كل السجلات — زر "مسح السجل" بلوحة الإدمن. بدفعات (<= 500) وبانتظار اكتمال كل دفعة؛ يرمي
+     * [PartialDeleteException] إن توقّف قبل الإكمال بدل الإبلاغ عن نجاح كاذب.
+     */
     suspend fun clearAll() {
-        val snapshot = collection().get().await()
-        snapshot.documents.forEach { it.reference.delete() }
+        FirestoreBulkDelete.deleteCollectionOrThrow(db, collection())
     }
 }

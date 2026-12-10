@@ -120,7 +120,9 @@ fun HelpScreen(onBack: () -> Unit) {
                             )
                             Icon(
                                 imageVector = if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = null,
+                                contentDescription = androidx.compose.ui.res.stringResource(
+                                    if (open) com.salman.herbalencyclopedia.R.string.a11y_collapse else com.salman.herbalencyclopedia.R.string.a11y_expand
+                                ),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

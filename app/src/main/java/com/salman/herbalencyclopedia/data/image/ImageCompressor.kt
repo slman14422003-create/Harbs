@@ -48,7 +48,7 @@ object ImageCompressor {
     private const val INITIAL_QUALITY = 92
     private const val MIN_QUALITY = 50
 
-    // سقف الرفع كملف حقيقي (راجع [compressToWebpBytes] و[GithubImageUploader]):
+    // سقف الرفع كملف حقيقي (راجع [compressToWebpBytes] و[ImageStorageUploader]):
     // لا علاقة له بحد مستند Firestore (١ ميجابايت) لأن الصورة هنا لا تُخزَّن
     // داخل أي مستند إطلاقاً، فيُسمح بجودة أعلى (١.٥ ميجابايت خام) قبل بدء تقليصها.
     private const val MAX_UPLOAD_BYTES = 1_500_000
@@ -101,7 +101,7 @@ object ImageCompressor {
      * نفس منطق ضغط [compressToDataUrl] تماماً (نفس القراءة الآمنة للذاكرة عبر
      * inSampleSize، تصحيح دوران EXIF، ومخرج WebP)، لكن يُرجع البايتات الخام
      * المضغوطة مباشرة بدل تغليفها Base64/data URL - هذا المسار مخصَّص للرفع
-     * كملف حقيقي إلى مستودع خارجي (راجع [GithubImageUploader]) لا للتضمين
+     * كملف حقيقي إلى مستودع خارجي (راجع [ImageStorageUploader]) لا للتضمين
      * داخل مستند Firestore، فلا ينطبق هامش الـ ٧٥٠ كيلوبايت المشدَّد هنا
      * (حد مستند Firestore غير ذي صلة بهذا المسار إطلاقاً)، ويُستخدم بدلاً
      * منه سقف أعلى وأريح ([MAX_UPLOAD_BYTES]) يحافظ على جودة أفضل للصورة

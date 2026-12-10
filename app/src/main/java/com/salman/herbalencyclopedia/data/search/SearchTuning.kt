@@ -55,6 +55,16 @@ object SearchTuning {
         MatchField.CATEGORY, MatchField.INGREDIENTS -> categoryWeight
     }
 
+    /** Hash of every tunable value; part of the HybridSearch cache key so a tuning change never serves stale rankings. */
+    fun signature(): Int {
+        var h = 17
+        for (d in doubleArrayOf(
+            nameWeight, benefitsWeight, usageWeight, warningsWeight, harmsWeight, notesWeight, categoryWeight,
+            engineMix, semanticMix, embeddingMix, intentBoost, offIntentFactor, minPointScore
+        )) h = 31 * h + d.hashCode()
+        return 31 * h + maxPoints
+    }
+
     fun reset() {
         nameWeight = DEFAULT_NAME_WEIGHT
         benefitsWeight = DEFAULT_BENEFITS_WEIGHT

@@ -191,7 +191,7 @@ fun ImagePreviewDialog(imageUrl: String, onDismiss: () -> Unit) {
         ) {
             AsyncImage(
                 model = imageUrl,
-                contentDescription = null,
+                contentDescription = androidx.compose.ui.res.stringResource(com.salman.herbalencyclopedia.R.string.a11y_zoomable_image),
                 contentScale = ContentScale.Fit,
                 onState = { imageState = it },
                 modifier = Modifier

@@ -46,6 +46,7 @@ val hasLocalSigning = keystorePropertiesFile.exists()
 val releaseSignatureSha256: String =
     (System.getenv("RELEASE_SIGNATURE_SHA256")
         ?: keystoreProperties["signatureSha256"] as String?
+        ?: (project.findProperty("signatureSha256") as String?)
         ?: "").replace(":", "").uppercase()
 
 android {
@@ -68,7 +69,7 @@ android {
         // بناء، خصوصاً عند تركيب عدة نسخ full/public على نفس الجهاز أو بعد
         // إعادة توزيع APK قديم بالغلط. يُحسَب مرة واحدة وقت تكوين Gradle
         // (وقت البناء الفعلي)، لا وقت تشغيل التطبيق.
-        buildConfigField("long", "BUILD_TIME_MILLIS", "${System.currentTimeMillis()}L")
+        buildConfigField("long", "BUILD_TIME_MILLIS", "${System.getenv("BUILD_TIME_MILLIS")?.toLongOrNull() ?: 0L}L")
 
     }
 
@@ -222,6 +223,7 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.2.1")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("com.google.code.gson:gson:2.10.1")
 
     // --- Firebase (project configured manually in HerbalApp.kt, no google-services.json) ---
     // ملاحظة: وحدات KTX (مثل firebase-firestore-ktx) أُزيلت من BoM إصدار 34+
@@ -231,6 +233,8 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:34.18.0"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-storage")
+    implementation("com.google.mlkit:translate:17.0.3")
     debugImplementation("com.google.firebase:firebase-appcheck-debug")
     releaseImplementation("com.google.firebase:firebase-appcheck-playintegrity")
 

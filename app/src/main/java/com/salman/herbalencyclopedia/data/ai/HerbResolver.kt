@@ -94,3 +94,34 @@ internal fun tokenVariants(t: String): Set<String> {
     }
     return s
 }
+
+
+private val sameWords: Set<String> by lazy { normSet("نفس", "نفسه", "نفسها", "ذات", "ذاته", "ذاتها", "مرادف", "same", "identical") }
+
+/**
+ * "هل الروزماري هو نفسه إكليل الجبل؟": two names from the same curated alias group in one question mean
+ * one herb, so a "can't compare, only one herb found" reply would be wrong. Returns null unless the question
+ * has a same-ness cue, mentions >= 2 distinct names of one group, and that herb exists in [herbs].
+ */
+internal fun aliasEquivalenceAnswer(question: String, herbs: List<Herb>): String? {
+    val qNorm = normalize(ArabicLexicon.clampQuery(question))
+    if (qNorm.isBlank() || herbs.isEmpty()) return null
+    if (tokensOf(qNorm).none { t -> t in sameWords || ArabicLexicon.stripAl(t) in sameWords }) return null
+    val qSets = tokensOf(qNorm).map { tokenVariants(it) }
+    val qFlat = HashSet<String>()
+    for (s in qSets) qFlat.addAll(s)
+    for (group in ArabicLexicon.herbAliasGroups) {
+        val mentioned = LinkedHashMap<String, String>()
+        for (member in group) {
+            if (aliasMemberInQuestion(member, qSets, qFlat)) {
+                mentioned.putIfAbsent(memberTokens(member).joinToString(" "), member)
+            }
+        }
+        if (mentioned.size < 2) continue
+        val herb = herbs.firstOrNull { herbNameHasAlias(it, group) } ?: continue
+        val names = mentioned.values.take(2).joinToString(" و") { "«$it»" }
+        return "نعم، $names اسمان متداولان لنفس العشبة، وهي في الموسوعة باسم «${ArabicLexicon.arabicNameCore(herb.name)}». " +
+            "اسألني عن فوائدها أو تحذيراتها أو طريقة استخدامها."
+    }
+    return null
+}

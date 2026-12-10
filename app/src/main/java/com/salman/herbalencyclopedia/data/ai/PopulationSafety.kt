@@ -29,7 +29,47 @@ internal object PopulationSafety {
         "لا ينصح", "لا تناسب", "لا يناسب", "لا يجوز", "غير امن", "غير آمن", "ليس امن", "خطر", "خطير",
         "اجهاض", "انقباض", "تنبيه", "يحذر", "تحذر", "يُحذر", "محذر", "لا يؤخذ", "لا تؤخذ", "لا يعطى",
         "عدم استخدام", "يفضل عدم", "سميه", "سام", "يضر", "تضر", "ضرر", "يسبب"
-    ).map { normalize(it) }.distinct()
+    ).plus(extraHardAvoid()).map { normalize(it) }.distinct()
+
+    private fun extraHardAvoid(): List<String> = listOf(
+        "\u0644\u064a\u0633 \u0645\u0646\u0627\u0633\u0628", "\u0644\u064a\u0633\u062a \u0645\u0646\u0627\u0633\u0628", "\u063a\u064a\u0631 \u0645\u0646\u0627\u0633\u0628", "\u063a\u064a\u0631 \u0645\u0648\u0635\u0649", "\u0644\u0627 \u064a\u0648\u0635\u0649", "\u063a\u064a\u0631 \u0645\u0644\u0627\u0626\u0645", "\u0639\u062f\u0645 \u0627\u0644\u0627\u0633\u062a\u062e\u062f\u0627\u0645", "\u0639\u062f\u0645 \u0627\u0644\u0627\u0633\u062a\u0639\u0645\u0627\u0644", "\u0639\u062f\u0645 \u062a\u0646\u0627\u0648\u0644", "\u0639\u062f\u0645 \u0634\u0631\u0628", "\u0644\u064a\u0633 \u0623\u0645\u0646"
+    )
+
+    private val hardAvoidMarkers: List<String> by lazy {
+        (listOf("تجنب", "يمنع", "ممنوع", "لا تناسب", "لا يناسب", "لا يجوز", "اجهاض", "انقباض", "غير امن") + extraHardAvoid())
+            .map { normalize(it) }
+    }
+
+    /** Statements that say the evidence is missing: never classified as safe. */
+    private val unprovenMarkers: List<String> by lazy {
+        listOf("\u0644\u0645 \u064a\u062b\u0628\u062a", "\u0644\u0645 \u062a\u062b\u0628\u062a", "\u063a\u064a\u0631 \u0645\u062b\u0628\u062a", "\u0644\u0627 \u064a\u0648\u062c\u062f \u062f\u0644\u064a\u0644", "\u0644\u0627 \u062a\u0648\u062c\u062f \u062f\u0631\u0627\u0633\u0627\u062a").map { normalize(it) }
+    }
+
+    private val negationWords: Set<String> by lazy {
+        listOf("لا", "لم", "لن", "ليس", "ليست", "لست", "غير", "عدم", "بدون", "دون").map { normalize(it) }.toSet()
+    }
+
+    private fun isNegatedAt(tokens: List<String>, index: Int, window: Int = 3): Boolean {
+        for (j in maxOf(0, index - window) until index) {
+            val t = tokens[j]
+            if (t in negationWords) return true
+            if (t.length > 2 && (t[0] == 'و' || t[0] == 'ف') && t.substring(1) in negationWords) return true
+        }
+        return false
+    }
+
+    private fun hasUnnegatedSafeMarker(cleaned: String): Boolean {
+        val tokens = tokensOf(cleaned)
+        for (marker in safeMarkers) {
+            val parts = tokensOf(marker)
+            if (parts.isEmpty()) continue
+            for (i in tokens.indices) {
+                val matches = parts.indices.all { k -> i + k < tokens.size && containsWord(tokens[i + k], parts[k]) }
+                if (matches && !isNegatedAt(tokens, i)) return true
+            }
+        }
+        return false
+    }
 
     private val cautionMarkers = listOf(
         "بحذر", "بكميات كبيره", "بكمية كبيره", "افراط", "الافراط", "بكميات محدوده", "باعتدال",
@@ -52,20 +92,32 @@ internal object PopulationSafety {
 
     private class Finding(val herb: Herb, val level: Level, val point: String)
 
+    /**
+     * Negation + a suitability/advice stem, tolerant of spelling and inflection ("ليس مناسباً", "ليست مناسبة", a typo like
+     * "مناساً", "لا ينبغي", "لا تصلح"): exact phrase lists miss these, and a missed negation would classify a
+     * warning as a recommendation.
+     */
+    private val negatedSuitabilityRe = Regex(
+        "(?:^|\\s)(?:ليس|ليست|غير|لا)\\s+(?:مناس|يناس|تناس|امن|ينصح|تنصح|يوصي|توصي|يوصى|يجوز|تجوز|ينبغي|تنبغي|يصلح|تصلح|مسموح)"
+    )
+
     private fun classify(point: String): Level {
         val n = normalize(point)
-        val hasAvoid = avoidMarkers.any { n.contains(it) }
+        val negatedSuitability = negatedSuitabilityRe.containsMatchIn(n)
+        val hasAvoid = negatedSuitability || avoidMarkers.any { n.contains(it) }
         if (hasAvoid) {
-            val onlySoft = cautionMarkers.any { n.contains(it) } &&
-                !listOf("تجنب", "يمنع", "ممنوع", "لا تناسب", "لا يناسب", "لا يجوز", "اجهاض", "انقباض", "غير امن")
-                    .map { normalize(it) }.any { n.contains(it) }
+            val onlySoft = !negatedSuitability && cautionMarkers.any { n.contains(it) } &&
+                !hardAvoidMarkers.any { n.contains(it) }
             return if (onlySoft) Level.CAUTION else Level.AVOID
         }
+        if (unprovenMarkers.any { n.contains(it) }) return Level.CAUTION
         val cleaned = n.replace("لا باس", "").replace("لا ضرر", "")
-        val negated = tokensOf(cleaned).any { it in negationTriggers }
-        if (!negated && safeMarkers.any { containsWord(cleaned, it) }) return Level.SAFE
+        if (hasUnnegatedSafeMarker(cleaned)) return Level.SAFE
         return Level.MENTION
     }
+
+    /** Classification of one sentence, exposed for unit tests: AVOID, CAUTION, SAFE or MENTION. */
+    internal fun levelOf(point: String): String = classify(point).name
 
     private fun short(text: String, max: Int = 90): String {
         val t = text.trim().trimEnd('.', '،', ';', '؛')

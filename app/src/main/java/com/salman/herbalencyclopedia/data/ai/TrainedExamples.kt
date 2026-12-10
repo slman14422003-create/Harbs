@@ -13,6 +13,8 @@ internal fun matchTrainedExample(question: String, allowAuto: Boolean = true): S
     if (bestManualScore >= AiConfig.trainedMatchThreshold) return bestManual
 
     if (!allowAuto || !AiConfig.autoLearnEnabled || AiConfig.autoLearnedExamples.isEmpty()) return null
+    // Mandatory safety layer: learned answers never answer medical / population-safety questions.
+    if (!HerbAssistant.isLearnedAnswerAllowed(question)) return null
     var bestAuto: String? = null
     var bestAutoScore = 0.0
     exampleWords(AiConfig.autoLearnedExamples).forEach { (example, words) ->

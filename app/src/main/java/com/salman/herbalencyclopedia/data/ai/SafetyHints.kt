@@ -27,18 +27,21 @@ internal fun isNegatedMention(qNorm: String, term: String): Boolean {
 }
 
 internal val childWordSet: Set<String> by lazy {
-    normSet("طفل", "أطفال", "رضيع", "رضع", "صغير", "صغيرة", "ابني", "ابنتي", "بنتي", "ولدي", "طفلي", "طفلتي", "طفلة", "بيبي", "مولود", "مراهق", "مراهقة")
+    normSet("طفل", "أطفال", "رضيع", "رضع", "صغير", "صغيرة", "ابني", "ابنتي", "بنتي", "ولدي", "طفلي", "طفلتي", "طفلة", "بيبي", "مولود", "مراهق", "مراهقة",
+        "child", "children", "kid", "kids", "baby", "babies", "infant", "toddler", "newborn")
 }
 
 internal val pregnancyWordSet: Set<String> by lazy {
-    normSet("حامل", "حمل", "حوامل", "رضاعة", "ارضع", "مرضع", "مرضعة", "حملي")
+    normSet("حامل", "حمل", "حوامل", "رضاعة", "ارضع", "مرضع", "مرضعة", "حملي",
+        "pregnant", "pregnancy", "breastfeeding", "nursing", "lactating", "lactation")
 }
 
 internal val medicationWordSet: Set<String> by lazy {
-    normSet("دواء", "دوا", "أدوية", "ادويتي", "دوائي", "وارفارين", "مميع", "مميعات", "اسبرين", "انسولين", "كورتيزون", "كيماوي", "ليثيوم", "ديجوكسين", "باراسيتامول", "ايبوبروفين", "ميتفورمين", "ستاتين")
+    normSet("دواء", "دوا", "أدوية", "ادويتي", "دوائي", "وارفارين", "مميع", "مميعات", "اسبرين", "انسولين", "كورتيزون", "كيماوي", "ليثيوم", "ديجوكسين", "باراسيتامول", "ايبوبروفين", "ميتفورمين", "ستاتين",
+        "medication", "medications", "medicine", "drug", "drugs", "warfarin", "aspirin", "insulin", "metformin", "statin")
 }
 
-internal val surgeryWordSet: Set<String> by lazy { normSet("جراحة", "جراحية", "تخدير") }
+internal val surgeryWordSet: Set<String> by lazy { normSet("جراحة", "جراحية", "تخدير", "surgery", "anesthesia", "anaesthesia") }
 
 internal val durationWordSet: Set<String> by lazy { normSet("اسبوع", "اسبوعين", "اسابيع", "أسابيع", "شهرين", "أشهر", "شهور") }
 
@@ -104,7 +107,8 @@ internal fun redFlagNotice(qNorm: String): String? =
     else null
 
 internal val chronicWordSet: Set<String> by lazy {
-    normSet("سكر", "سكري", "السكري", "ضغط", "قلب", "كلى", "كلية", "كبد", "مزمن", "مزمنة", "صرع", "ربو", "غدة", "سرطان", "جلطة", "كوليسترول", "فشل")
+    normSet("سكر", "سكري", "السكري", "ضغط", "قلب", "كلى", "كلية", "كبد", "مزمن", "مزمنة", "صرع", "ربو", "غدة", "سرطان", "جلطة", "كوليسترول", "فشل",
+        "diabetes", "diabetic", "pressure", "hypertension", "hypotension", "heart", "kidney", "liver", "cancer", "asthma", "epilepsy", "thyroid", "cholesterol")
 }
 
 internal fun qNormWithoutHerbNames(qNorm: String, herbs: List<Herb>): String {

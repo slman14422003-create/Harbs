@@ -1,0 +1,15 @@
+{
+  "name": "harbs-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Firebase emulator tests for firestore.rules and storage.rules",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 ./*.test.mjs",
+    "test:emulator": "firebase emulators:exec --only firestore,storage --project demo-harbs \"npm test\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0",
+    "firebase-tools": "^13.0.0"
+  }
+}

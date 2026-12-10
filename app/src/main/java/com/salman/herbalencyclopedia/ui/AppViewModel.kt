@@ -3,14 +3,10 @@ package com.salman.herbalencyclopedia.ui
 import com.salman.herbalencyclopedia.data.model.UnansweredQuestion
 import com.salman.herbalencyclopedia.data.model.WebHerb
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salman.herbalencyclopedia.BuildConfig
@@ -22,9 +18,14 @@ import com.salman.herbalencyclopedia.data.model.BlockedUser
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Feedback
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.model.TranslationInfo
+import com.salman.herbalencyclopedia.data.translate.Provenance
 import com.salman.herbalencyclopedia.data.repository.AppContainer
 import com.salman.herbalencyclopedia.data.repository.HerbRepository
 import com.salman.herbalencyclopedia.data.repository.PreferencesRepository
+import com.salman.herbalencyclopedia.data.sync.CatalogMerger
+import com.salman.herbalencyclopedia.data.sync.CatalogSyncPlanner
+import com.salman.herbalencyclopedia.data.sync.SingleFlightRunner
 import com.salman.herbalencyclopedia.ui.util.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
@@ -43,9 +44,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.tasks.await
-import com.salman.herbalencyclopedia.data.image.GithubImageUploader
+import com.salman.herbalencyclopedia.data.image.AndroidBase64Codec
+import com.salman.herbalencyclopedia.data.image.AppImageStorage
+import com.salman.herbalencyclopedia.data.image.InlineImageMigrationRunner
+import com.salman.herbalencyclopedia.data.image.InlineImageTarget
+import com.salman.herbalencyclopedia.data.image.StorageMigrationBackend
 import com.salman.herbalencyclopedia.data.remote.CatalogFile
 import com.salman.herbalencyclopedia.data.remote.FetchDiagnostics
+import com.salman.herbalencyclopedia.data.remote.FetchLog
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,13 +70,15 @@ private const val TRANSLATION_BATCH_SIZE = 8
 class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
+        private const val DEVICE_PING_INTERVAL_MS = 30 * 60 * 1000L
+        private const val FEEDBACK_SEND_TIMEOUT_MS = 8_000L
+        private const val FEEDBACK_FLUSH_TIMEOUT_MS = 8_000L
 
         private const val CATALOG_SYNC_TIMEOUT_MS = 40_000L
 
         private const val MAX_CATALOG_SYNC_ATTEMPTS = 3
 
         private const val CATALOG_SYNC_RETRY_DELAY_MS = 1_500L
-        private const val CATALOG_FORCE_REFRESH_MS = 7L * 24 * 60 * 60 * 1000
         private const val VERSION_CHECK_TIMEOUT_MS = 8_000L
         private const val CATALOG_CACHE_SAVE_DELAY_MS = 1_500L
         private const val SYNC_START_FRACTION = 0.03f
@@ -98,9 +106,88 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     val favoriteIds: StateFlow<Set<String>> = container.preferencesRepository.favoriteIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val webHerbs: StateFlow<List<WebHerb>> = container.semoWebHerbRepository.observeAll()
-        .catch {  }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val _webHerbs = MutableStateFlow<List<WebHerb>>(emptyList())
+
+    /** Approved web herbs only (administrators additionally see the pending queue). */
+    val webHerbs: StateFlow<List<WebHerb>> = _webHerbs.asStateFlow()
+
+    /** Semo chat state; survives navigation because the ViewModel outlives the screen. */
+    val semoConversation = com.salman.herbalencyclopedia.ui.screens.semo.SemoConversation()
+
+    private var webHerbsJob: Job? = null
+    private var learnedJob: Job? = null
+
+    // Declared before init{} on purpose: property initializers run in textual order.
+    private val syncRequestLock = Any()
+    private var queuedSyncRequest: CatalogSyncRequest? = null
+
+    // Catalog sync state. Must stay above init{}: init starts the meta listener synchronously.
+    /** Newest herb `updated_at` (ms) covered by the cache on disk; 0 = cache has no delta baseline yet. */
+    @Volatile private var catalogMaxUpdatedAt = 0L
+    @Volatile private var catalogLastSyncAt = 0L
+    private var catalogMetaJob: Job? = null
+
+    /** One sync at a time; requests that arrive during a run are merged into exactly one follow-up run. */
+    private val catalogSyncRunner = SingleFlightRunner {
+        val request = synchronized(syncRequestLock) { queuedSyncRequest.also { queuedSyncRequest = null } }
+        if (request != null) runCatalogSync(request)
+    }
+
+    private val lastDevicePingAt = java.util.concurrent.atomic.AtomicLong(0L)
+    private val pingInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pingFailureReported = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val flushingFeedback = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val feedbackQueue by lazy { com.salman.herbalencyclopedia.data.repository.FeedbackQueue(container.appContext) }
+
+    /** (Re)starts the web-herb listener if it is not running. Safe to call repeatedly, e.g. when the network returns. */
+    private fun startWebHerbsListener() {
+        if (webHerbsJob?.isActive == true) return
+        webHerbsJob = viewModelScope.launch {
+            val repo = container.semoWebHerbRepository
+            val source = if (BuildConfig.HAS_ADMIN && container.authRepository.isAdmin) repo.observePendingForAdmin() else repo.observeAll()
+            source
+                .catch { android.util.Log.e("AppViewModel", "web herbs listener stopped", it) }
+                .collect { list -> _webHerbs.value = list }
+        }
+    }
+
+    private fun startLearnedListener() {
+        if (learnedJob?.isActive == true) return
+        learnedJob = viewModelScope.launch {
+            combine(
+                container.preferencesRepository.aiAutoLearnedExamples,
+                container.semoLearningRepository.observeSharedLearnedExamples()
+            ) { local, shared -> local to shared }
+                .catch { android.util.Log.e("AppViewModel", "learned answers listener stopped", it) }
+                .collect { (local, shared) ->
+                    val merged = HerbAssistant.mergeLearnedExamples(local, shared)
+                    if (merged !== local) {
+                        container.preferencesRepository.setAiAutoLearnedExamples(merged)
+                    }
+                }
+        }
+    }
+
+    private val _searchHits = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /** herbId -> number of times opened from search (real analytics; empty until data exists). */
+    val searchHits: StateFlow<Map<String, Long>> = _searchHits.asStateFlow()
+
+    fun loadSearchHits() {
+        viewModelScope.launch {
+            try {
+                _searchHits.value = container.herbStatsRepository.fetchTop()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("AppViewModel", "search stats unavailable", e)
+            }
+        }
+    }
+
+    fun recordSearchHit(herbId: String) {
+        viewModelScope.launch { container.herbStatsRepository.recordSearchHit(herbId) }
+    }
 
     fun contributeWebHerb(herb: WebHerb) {
         viewModelScope.launch { container.semoWebHerbRepository.contribute(herb) }
@@ -112,7 +199,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     val unansweredQuestions: StateFlow<List<UnansweredQuestion>> =
         container.semoWebHerbRepository.observeUnanswered()
-            .catch { }
+            .catch { android.util.Log.e("AppViewModel", "unanswered listener stopped", it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun promoteWebHerb(web: WebHerb, onDone: (Boolean, String?) -> Unit) {
@@ -146,7 +233,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         private set
 
     init {
-
+        lastDevicePingAt.set(
+            container.appContext.getSharedPreferences("install", android.content.Context.MODE_PRIVATE)
+                .getLong("last_ping_at", 0L)
+        )
         pingDeviceIfDue()
 
         if (BuildConfig.FLAVOR == "public") {
@@ -233,6 +323,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 _rawCategories.value = cached.categories
                 _rawHerbs.value = cached.herbs
                 _rawBlends.value = cached.blends
+                catalogMaxUpdatedAt = cached.maxHerbUpdatedAt
+                catalogLastSyncAt = cached.lastSyncAt
                 _uiState.value = _uiState.value.copy(isLoading = false, error = null)
             } else {
                 _syncProgress.value = SyncProgress(fraction = SYNC_START_FRACTION, firstRun = true)
@@ -240,27 +332,15 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             syncJob = coroutineContext[Job]
             syncCatalogFromServer(
                 showLoading = cached == null,
-                fromServer = cached == null,
-                skipIfUnchanged = cached != null,
-                cachedSyncAt = cached?.lastSyncAt ?: 0L
+                fromServer = cached == null
             )
         }
 
-        if (isAdmin) startAdminLiveSync()
+        if (isAdmin) startAdminLiveSync() else startCatalogMetaListener()
 
-        viewModelScope.launch {
-            combine(
-                container.preferencesRepository.aiAutoLearnedExamples,
-                container.semoLearningRepository.observeSharedLearnedExamples()
-            ) { local, shared -> local to shared }
-                .catch {  }
-                .collect { (local, shared) ->
-                    val merged = HerbAssistant.mergeLearnedExamples(local, shared)
-                    if (merged !== local) {
-                        container.preferencesRepository.setAiAutoLearnedExamples(merged)
-                    }
-                }
-        }
+        startLearnedListener()
+        startWebHerbsListener()
+        loadSearchHits()
 
         viewModelScope.launch {
             container.semoTrainedRepository.observeSharedTrainedExamples()
@@ -296,68 +376,202 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-private suspend fun syncCatalogFromServer(
+    // ---------------------------------------------------------------------------------------------
+    // Catalog sync (see CatalogSyncPlanner for the decision rules)
+    // ---------------------------------------------------------------------------------------------
+
+    private data class CatalogSyncRequest(
+        val showLoading: Boolean,
+        val fromServer: Boolean,
+        val knownRemote: CatalogSyncPlanner.RemoteMeta?
+    )
+
+    private suspend fun syncCatalogFromServer(
         showLoading: Boolean,
         fromServer: Boolean = false,
-        skipIfUnchanged: Boolean = false,
-        cachedSyncAt: Long = 0L
+        knownRemote: CatalogSyncPlanner.RemoteMeta? = null
     ) {
-        if (showLoading) _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+        synchronized(syncRequestLock) {
+            val previous = queuedSyncRequest
+            queuedSyncRequest = if (previous == null) {
+                CatalogSyncRequest(showLoading, fromServer, knownRemote)
+            } else {
+                CatalogSyncRequest(
+                    showLoading = previous.showLoading || showLoading,
+                    fromServer = previous.fromServer || fromServer,
+                    knownRemote = knownRemote ?: previous.knownRemote
+                )
+            }
+        }
+        catalogSyncRunner.run()
+    }
+
+    /** Lightweight listener on meta/catalog (public users). Server-confirmed changes trigger a delta sync. */
+    private fun startCatalogMetaListener() {
+        if (catalogMetaJob?.isActive == true) return
+        catalogMetaJob = viewModelScope.launch {
+            container.herbRepository.observeCatalogMeta()
+                .distinctUntilChanged()
+                .catch { android.util.Log.e("AppViewModel", "catalog meta listener stopped", it) }
+                .collect { meta ->
+                    syncCatalogFromServer(
+                        showLoading = false,
+                        fromServer = false,
+                        knownRemote = meta
+                    )
+                }
+        }
+    }
+
+    private fun stopCatalogMetaListener() {
+        catalogMetaJob?.cancel()
+        catalogMetaJob = null
+    }
+
+    private suspend fun runCatalogSync(request: CatalogSyncRequest) {
+        if (request.showLoading) _uiState.value = _uiState.value.copy(isLoading = true, error = null)
         _syncProgress.value = _syncProgress.value.copy(
             fraction = maxOf(_syncProgress.value.fraction, SYNC_START_FRACTION),
             failed = false
         )
-
         herbsProgressApplied = 0f
-        val syncStartedAt = android.os.SystemClock.elapsedRealtime()
-        val remoteVersion: Long? = withTimeoutOrNull(VERSION_CHECK_TIMEOUT_MS) {
-            runCatching { container.herbRepository.fetchCatalogVersion() }.getOrNull()
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val remote = request.knownRemote ?: withTimeoutOrNull(VERSION_CHECK_TIMEOUT_MS) {
+            container.herbRepository.fetchCatalogMeta()
         }
-        if (skipIfUnchanged && remoteVersion != null) {
-            val localVersion = runCatching { container.preferencesRepository.getCatalogVersion() }.getOrNull()
-            val fresh = System.currentTimeMillis() - cachedSyncAt < CATALOG_FORCE_REFRESH_MS
-            if (localVersion != null && localVersion == remoteVersion && fresh) {
-                com.salman.herbalencyclopedia.data.remote.FetchLog.add(container.appContext, com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE, true, "مزامنة الكتالوج: لا تغيير", "version = $remoteVersion · استخدام النسخة المحفوظة")
-                _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
-                _uiState.value = _uiState.value.copy(isLoading = false, error = null)
-                return
+        val storedVersion = runCatching { container.preferencesRepository.getCatalogVersion() }.getOrNull()
+        val plan = CatalogSyncPlanner.plan(
+            local = CatalogSyncPlanner.LocalState(
+                hasCompleteCache = _rawHerbs.value.isNotEmpty() && !request.showLoading,
+                storedVersion = storedVersion,
+                maxHerbUpdatedAtMs = catalogMaxUpdatedAt,
+                lastSyncAtMs = catalogLastSyncAt
+            ),
+            remote = remote,
+            nowMs = System.currentTimeMillis(),
+            forceFull = request.fromServer
+        )
+        when (plan) {
+            is CatalogSyncPlanner.Plan.NoChange -> {
+                FetchLog.add(container.appContext, FetchLog.Source.FIREBASE, true, "مزامنة الكتالوج: لا تغيير", "version = ${remote?.version} · استخدام النسخة المحفوظة")
+                finishSyncUi()
             }
+            is CatalogSyncPlanner.Plan.Offline -> {
+                FetchLog.add(container.appContext, FetchLog.Source.FIREBASE, false, "مزامنة الكتالوج: الخادم غير متاح", "يتم عرض البيانات المحفوظة وستُعاد المحاولة عند عودة الاتصال")
+                finishSyncUi()
+            }
+            is CatalogSyncPlanner.Plan.Delta -> {
+                when (val outcome = applyDeltaSync(plan.sinceMs, remote, startedAt)) {
+                    DeltaOutcome.Applied -> finishSyncUi()
+                    DeltaOutcome.NeedsFull -> fullCatalogSync(remote, startedAt, "عدد الأعشاب لا يطابق الخادم")
+                    is DeltaOutcome.Failed -> {
+                        FetchLog.add(container.appContext, FetchLog.Source.FIREBASE, false, "فشلت المزامنة التفاضلية", FetchDiagnostics.describeThrowable(outcome.error))
+                        // The previous data stays on screen; the next listener event / network return retries.
+                        finishSyncUi()
+                    }
+                }
+            }
+            is CatalogSyncPlanner.Plan.Full -> fullCatalogSync(remote, startedAt, plan.reason.name)
         }
+    }
 
+    private fun finishSyncUi() {
+        _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
+        _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+    }
+
+    private sealed class DeltaOutcome {
+        object Applied : DeltaOutcome()
+        object NeedsFull : DeltaOutcome()
+        data class Failed(val error: Throwable) : DeltaOutcome()
+    }
+
+    private suspend fun applyDeltaSync(
+        sinceMs: Long,
+        remote: CatalogSyncPlanner.RemoteMeta?,
+        startedAt: Long
+    ): DeltaOutcome {
+        val repo = container.herbRepository
+        val changed = fetchPart { repo.fetchHerbsChangedSince(sinceMs) }
+            .getOrElse { return DeltaOutcome.Failed(it) }
+        // Without a verified count the merge could silently keep deleted herbs, so nothing is committed.
+        val remoteCount = repo.fetchHerbCountFromServer()
+            ?: return DeltaOutcome.Failed(IllegalStateException("remote herb count unavailable"))
+        val merged = CatalogMerger.merge(_rawHerbs.value, changed.map { it.herb }) { it.id }
+        if (CatalogSyncPlanner.needsFullResync(merged.size, remoteCount)) return DeltaOutcome.NeedsFull
+
+        val categories = fetchPart { repo.fetchCategories(true) }.getOrElse { return DeltaOutcome.Failed(it) }
+        val blendsResult = fetchPart { repo.fetchBlends(true) }
+        val blends = blendsResult.getOrNull() ?: _rawBlends.value
+
+        val newMax = CatalogSyncPlanner.maxAfterDelta(catalogMaxUpdatedAt, changed.mapNotNull { it.updatedAtMs })
+        commitCatalog(merged, categories, blends, newMax, remote?.version)
+        com.salman.herbalencyclopedia.data.remote.FetchLog.add(
+            container.appContext,
+            com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE,
+            true,
+            "مزامنة تفاضلية للكتالوج",
+            "تغيّر ${changed.size} · الإجمالي ${merged.size} · version = ${remote?.version} · " +
+                (android.os.SystemClock.elapsedRealtime() - startedAt) + "ms"
+        )
+        if (blendsResult.isFailure) scheduleBlendsRetry()
+        return DeltaOutcome.Applied
+    }
+
+    private suspend fun commitCatalog(
+        herbs: List<Herb>,
+        categories: List<Category>,
+        blends: List<Blend>,
+        maxUpdatedAt: Long,
+        version: Long?
+    ) {
+        _rawCategories.value = categories
+        _rawHerbs.value = herbs
+        _rawBlends.value = blends
+        if (herbs.isNotEmpty()) {
+            runCatching {
+                container.preferencesRepository.saveCatalogCache(herbs, categories, blends, maxUpdatedAt)
+                catalogMaxUpdatedAt = maxUpdatedAt
+                catalogLastSyncAt = System.currentTimeMillis()
+                if (version != null) container.preferencesRepository.setCatalogVersion(version)
+            }.onFailure { android.util.Log.w("AppViewModel", "catalog cache save failed", it) }
+        }
+    }
+
+    private suspend fun fullCatalogSync(
+        remote: CatalogSyncPlanner.RemoteMeta?,
+        syncStartedAt: Long,
+        reason: String
+    ) {
         var categories: List<Category>? = null
         var herbs: List<Herb>? = null
+        var herbsMaxStamp = 0L
         var blends: List<Blend>? = null
         var lastError: Throwable? = null
         var blendsError: Throwable? = null
-        val hadLocalHerbs = _rawHerbs.value.isNotEmpty()
+        val remoteVersion = remote?.version
 
         for (attempt in 1..MAX_CATALOG_SYNC_ATTEMPTS) {
-
-            val useServer = fromServer
             coroutineScope {
                 val jobs = mutableListOf<Deferred<Unit>>()
                 if (categories == null) jobs += async {
-                    fetchPart { container.herbRepository.fetchCategories(useServer) }
+                    fetchPart { container.herbRepository.fetchCategories(true) }
                         .onSuccess { categories = it; advanceProgress(SYNC_WEIGHT_CATEGORIES) }
                         .onFailure { lastError = it }
                     Unit
                 }
                 if (herbs == null) jobs += async {
-                    fetchPart { container.herbRepository.fetchHerbsPaged(useServer) { loaded, total -> advanceHerbsProgress(loaded, total) } }
-                        .onSuccess { list ->
-
-                            if (list.isEmpty() && !useServer && !hadLocalHerbs) {
-                                lastError = IllegalStateException("empty catalog from cache")
-                            } else {
-                                herbs = list
-                                finishHerbsProgress()
-                            }
+                    fetchPart { container.herbRepository.fetchAllHerbsStamped(true) { loaded, total -> advanceHerbsProgress(loaded, total) } }
+                        .onSuccess { fetched ->
+                            herbs = fetched.herbs
+                            herbsMaxStamp = fetched.maxUpdatedAtMs
+                            finishHerbsProgress()
                         }
                         .onFailure { lastError = it }
                     Unit
                 }
                 if (blends == null) jobs += async {
-                    fetchPart { container.herbRepository.fetchBlends(useServer) }
+                    fetchPart { container.herbRepository.fetchBlends(true) }
                         .onSuccess { blends = it; advanceProgress(SYNC_WEIGHT_BLENDS) }
                         .onFailure { blendsError = it }
                     Unit
@@ -377,27 +591,21 @@ private suspend fun syncCatalogFromServer(
         val finalHerbs = herbs
         if (finalCategories != null && finalHerbs != null) {
             val finalBlends = blends ?: _rawBlends.value
-            _rawCategories.value = finalCategories
-            _rawHerbs.value = finalHerbs
-            _rawBlends.value = finalBlends
-            if (finalHerbs.isNotEmpty()) {
-                runCatching {
-                    container.preferencesRepository.saveCatalogCache(finalHerbs, finalCategories, finalBlends)
-                    if (remoteVersion != null) container.preferencesRepository.setCatalogVersion(remoteVersion)
-                }
-            }
+            commitCatalog(
+                finalHerbs, finalCategories, finalBlends,
+                CatalogSyncPlanner.baselineAfterFull(herbsMaxStamp), remoteVersion
+            )
             com.salman.herbalencyclopedia.data.remote.FetchLog.add(
                 container.appContext,
                 com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE,
                 true,
-                "مزامنة الكتالوج من فايربيس",
+                "مزامنة كاملة للكتالوج من فايربيس",
                 "أعشاب ${finalHerbs.size} · تصنيفات ${finalCategories.size} · خلطات ${finalBlends.size}" +
                     " · version = $remoteVersion · " + (android.os.SystemClock.elapsedRealtime() - syncStartedAt) + "ms" +
-                    (if (fromServer) " · من الخادم" else " · من الكاش أو الخادم") +
-                    (blendsError?.let { "\nتعذّر جلب الخلطات: " + com.salman.herbalencyclopedia.data.remote.FetchDiagnostics.describeThrowable(it) } ?: "")
+                    " · السبب: $reason" +
+                    (blendsError?.let { "\nتعذّر جلب الخلطات: " + FetchDiagnostics.describeThrowable(it) } ?: "")
             )
-            _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
-            _uiState.value = _uiState.value.copy(isLoading = false, error = null)
+            finishSyncUi()
             if (blends == null) scheduleBlendsRetry()
             return
         }
@@ -408,7 +616,7 @@ private suspend fun syncCatalogFromServer(
             com.salman.herbalencyclopedia.data.remote.FetchLog.Source.FIREBASE,
             false,
             "فشلت مزامنة الكتالوج من فايربيس",
-            (lastError?.let { com.salman.herbalencyclopedia.data.remote.FetchDiagnostics.describeThrowable(it) } ?: "انتهت المهلة دون رد من الخادم") +
+            (lastError?.let { FetchDiagnostics.describeThrowable(it) } ?: "انتهت المهلة دون رد من الخادم") +
                 "\n" + (android.os.SystemClock.elapsedRealtime() - syncStartedAt) + "ms" +
                 (if (hasLocalData) " · يتم عرض البيانات المحفوظة" else " · لا توجد بيانات محفوظة")
         )
@@ -470,43 +678,43 @@ private suspend fun syncCatalogFromServer(
         }
     }
 
+    private var imageMigrationJob: Job? = null
+
+    /**
+     * Admin only. Moves every `data:image` value of herbs and blends into Firebase Storage, one record at a time
+     * (see [InlineImageMigrationRunner] for the guarantees). Safe to run repeatedly: finished records are skipped.
+     */
     fun migrateInlineImages(onResult: (Boolean, String?) -> Unit) {
-        viewModelScope.launch {
+        if (imageMigrationJob?.isActive == true) {
+            onResult(false, "image migration is already running")
+            return
+        }
+        imageMigrationJob = viewModelScope.launch {
             val outcome = runCatching {
-                val token = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-                    ?.getIdToken(false)?.await()?.token
-                    ?: error("not signed in")
+                check(container.authRepository.isAdmin) { "administrator sign-in required" }
                 val targets = _rawHerbs.value
-                    .filter { it.imageUrl?.startsWith("data:image") == true }
-                    .map { Triple("herbs", it.id, it.imageUrl.orEmpty()) } +
+                    .filter { it.imageUrl?.startsWith("data:image/") == true }
+                    .map { InlineImageTarget("herbs", it.id, it.imageUrl.orEmpty()) } +
                     _rawBlends.value
-                        .filter { it.imageUrl?.startsWith("data:image") == true }
-                        .map { Triple("blends", it.id, it.imageUrl.orEmpty()) }
-                var moved = 0
-                var failed = 0
-                for ((collection, id, dataUrl) in targets) {
-                    val bytes = withContext(Dispatchers.Default) {
-                        runCatching {
-                            android.util.Base64.decode(dataUrl.substringAfter("base64,"), android.util.Base64.DEFAULT)
-                        }.getOrNull()
-                    }
-                    val url = bytes?.let { GithubImageUploader.upload(it, token) }
-                    if (url != null) {
-                        runCatching { container.herbRepository.setImageUrl(collection, id, url) }
-                            .onSuccess { moved++ }
-                            .onFailure { failed++ }
-                    } else {
-                        failed++
-                    }
+                        .filter { it.imageUrl?.startsWith("data:image/") == true }
+                        .map { InlineImageTarget("blends", it.id, it.imageUrl.orEmpty()) }
+                val runner = InlineImageMigrationRunner(
+                    backend = StorageMigrationBackend(AppImageStorage.uploader, container.herbRepository),
+                    base64 = AndroidBase64Codec
+                )
+                val report = runner.run(targets)
+                report.failures.forEach {
+                    android.util.Log.w("AppViewModel", "image migration failed for ${it.target.collection}/${it.target.id}: ${it.result}")
                 }
-                if (moved > 0) container.herbRepository.bumpCatalogVersion()
-                Triple(targets.size, moved, failed)
+                if (report.migrated > 0) container.herbRepository.bumpCatalogVersion()
+                report
             }
             outcome
-                .onSuccess { (total, moved, failed) ->
-                    onResult(failed == 0, "$moved / $total" + if (failed > 0) " ($failed failed)" else "")
+                .onSuccess { report -> onResult(report.allSucceeded, report.describe()) }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    onResult(false, HerbRepository.describeError(e))
                 }
-                .onFailure { onResult(false, HerbRepository.describeError(it)) }
         }
     }
 
@@ -525,7 +733,8 @@ private suspend fun syncCatalogFromServer(
                 container.preferencesRepository.saveCatalogCache(
                     _rawHerbs.value,
                     _rawCategories.value,
-                    _rawBlends.value
+                    _rawBlends.value,
+                    catalogMaxUpdatedAt
                 )
             }
         }
@@ -569,19 +778,31 @@ private suspend fun syncCatalogFromServer(
         blendsSyncJob = null
     }
 
+    /** Translates [fields] (name -> Arabic text) and records provenance + originals for the UI. */
+    private suspend fun translateFields(fields: Map<String, String>): Pair<Map<String, String>, TranslationInfo> {
+        val repo = container.translationRepository
+        val results = coroutineScope { fields.map { (k, v) -> k to async { repo.translateDetailed(v) } }.map { it.first to it.second.await() } }
+        val texts = results.associate { (k, r) -> k to r.text }
+        val machine = results.filter { it.second.isMachine }.map { it.first }.toSet()
+        val originals = results.filter { it.second.provenance != Provenance.ORIGINAL }.associate { (k, r) -> k to r.original }
+        return texts to TranslationInfo(machine, originals)
+    }
+
     private suspend fun translateHerbs(herbs: List<Herb>, language: AppLanguage): List<Herb> {
         if (language == AppLanguage.ARABIC || herbs.isEmpty()) return herbs
-        val translator = container.translationRepository
         return coroutineScope {
             herbs.map { herb ->
                 async {
+                    val (t, info) = translateFields(mapOf(
+                        TranslationInfo.F_NAME to herb.name, TranslationInfo.F_BENEFITS to herb.benefits,
+                        TranslationInfo.F_USAGE to herb.usage, TranslationInfo.F_WARNINGS to herb.warnings,
+                        TranslationInfo.F_HARMS to herb.harms, TranslationInfo.F_NOTES to herb.notes
+                    ))
                     herb.copy(
-                        name = translator.translate(herb.name, "en"),
-                        benefits = translator.translate(herb.benefits, "en"),
-                        usage = translator.translate(herb.usage, "en"),
-                        warnings = translator.translate(herb.warnings, "en"),
-                        harms = translator.translate(herb.harms, "en"),
-                        notes = translator.translate(herb.notes, "en")
+                        name = t.getValue(TranslationInfo.F_NAME), benefits = t.getValue(TranslationInfo.F_BENEFITS),
+                        usage = t.getValue(TranslationInfo.F_USAGE), warnings = t.getValue(TranslationInfo.F_WARNINGS),
+                        harms = t.getValue(TranslationInfo.F_HARMS), notes = t.getValue(TranslationInfo.F_NOTES),
+                        translation = info.takeIf { it.originals.isNotEmpty() }
                     )
                 }
             }.awaitAll()
@@ -600,16 +821,19 @@ private suspend fun syncCatalogFromServer(
 
     private suspend fun translateBlends(blends: List<Blend>, language: AppLanguage): List<Blend> {
         if (language == AppLanguage.ARABIC || blends.isEmpty()) return blends
-        val translator = container.translationRepository
         return coroutineScope {
             blends.map { blend ->
                 async {
+                    val (t, info) = translateFields(mapOf(
+                        TranslationInfo.F_NAME to blend.name, TranslationInfo.F_BENEFITS to blend.benefits,
+                        TranslationInfo.F_USAGE to blend.usage, TranslationInfo.F_WARNINGS to blend.warnings,
+                        TranslationInfo.F_NOTES to blend.notes
+                    ))
                     blend.copy(
-                        name = translator.translate(blend.name, "en"),
-                        benefits = translator.translate(blend.benefits, "en"),
-                        usage = translator.translate(blend.usage, "en"),
-                        warnings = translator.translate(blend.warnings, "en"),
-                        notes = translator.translate(blend.notes, "en")
+                        name = t.getValue(TranslationInfo.F_NAME), benefits = t.getValue(TranslationInfo.F_BENEFITS),
+                        usage = t.getValue(TranslationInfo.F_USAGE), warnings = t.getValue(TranslationInfo.F_WARNINGS),
+                        notes = t.getValue(TranslationInfo.F_NOTES),
+                        translation = info.takeIf { it.originals.isNotEmpty() }
                     )
                 }
             }.awaitAll()
@@ -626,6 +850,12 @@ private suspend fun syncCatalogFromServer(
 
     fun publishTrainedExamples(examples: List<TrainedExample>) {
         viewModelScope.launch { container.semoTrainedRepository.publish(examples) }
+    }
+
+    fun moderateLearned(docId: String, approve: Boolean, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            onDone(container.semoLearningRepository.moderate(docId, approve))
+        }
     }
 
     fun loadRemoteLearned(onResult: (List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) {
@@ -698,6 +928,8 @@ private suspend fun syncCatalogFromServer(
                     _rawCategories.value = data.categories
                     _rawHerbs.value = data.herbs
                     _rawBlends.value = data.blends
+                    // An imported file carries no updated_at stamps: force one full resync before any delta.
+                    catalogMaxUpdatedAt = 0L
                     _syncProgress.value = _syncProgress.value.copy(fraction = 1f, failed = false)
                     _uiState.value = _uiState.value.copy(isLoading = false, error = null)
                     onResult(true, null)
@@ -715,7 +947,11 @@ private suspend fun syncCatalogFromServer(
             val result = container.authRepository.login(email, password)
             isLoggedIn = result.success
             isAdmin = result.isAdmin
-            if (result.isAdmin) startAdminLiveSync()
+            if (result.isAdmin) {
+                stopCatalogMetaListener()
+                startAdminLiveSync()
+            }
+            restartWebHerbsListener()
             onResult(result.success, result.message)
         }
     }
@@ -725,6 +961,14 @@ private suspend fun syncCatalogFromServer(
         isLoggedIn = false
         isAdmin = false
         stopAdminLiveSync()
+        startCatalogMetaListener()
+        restartWebHerbsListener()
+    }
+
+    private fun restartWebHerbsListener() {
+        webHerbsJob?.cancel()
+        _webHerbs.value = emptyList()
+        startWebHerbsListener()
     }
 
     fun addHerb(herb: Herb, onDone: (Boolean, String?) -> Unit) {
@@ -793,9 +1037,6 @@ private suspend fun syncCatalogFromServer(
         }
     }
 
-    private var lastDevicePingAt = 0L
-
-    private var pingFailureReported = false
 
     private fun installId(): String {
         val prefs = container.appContext.getSharedPreferences("install", android.content.Context.MODE_PRIVATE)
@@ -809,31 +1050,33 @@ private suspend fun syncCatalogFromServer(
     private suspend fun identityUid(): String {
         val signedIn = container.authRepository.currentUser?.uid
         if (signedIn != null) return signedIn
-        val anonymous = withTimeoutOrNull(5000) { container.authRepository.ensureAnonymousUid() }
-        return anonymous ?: installId()
+        return withTimeoutOrNull(5000) { container.authRepository.ensureAnonymousUid() }
+            ?: error("no authenticated identity available")
     }
 
     fun pingDeviceIfDue() {
         if (BuildConfig.HAS_ADMIN) return
         val now = System.currentTimeMillis()
-        if (now - lastDevicePingAt < 30 * 60 * 1000L) return
-        lastDevicePingAt = now
+        val last = lastDevicePingAt.get().let { if (it > now) 0L else it }
+        if (now - last < DEVICE_PING_INTERVAL_MS) return
+        // Only one ping may be in flight; concurrent callers (init, network callback, resume) are dropped.
+        if (!pingInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            val prefs = container.appContext.getSharedPreferences("install", android.content.Context.MODE_PRIVATE)
-            val first = !prefs.getBoolean("registered", false)
-            val result = runCatching {
-                val deviceId = identityUid()
-                container.deviceStatsRepository.pingDevice(deviceId, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, first)
-            }
-            if (result.isSuccess) {
-                if (first) prefs.edit().putBoolean("registered", true).apply()
-                flushPendingFeedback()
-            }
-            val failure = result.exceptionOrNull()
-            if (failure != null) {
-                lastDevicePingAt = 0L
-                if (!pingFailureReported) {
-                    pingFailureReported = true
+            try {
+                val prefs = container.appContext.getSharedPreferences("install", android.content.Context.MODE_PRIVATE)
+                val first = !prefs.getBoolean("registered", false)
+                val result = runCatching {
+                    val deviceId = identityUid()
+                    container.deviceStatsRepository.pingDevice(deviceId, BuildConfig.FLAVOR, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, first)
+                }
+                val failure = result.exceptionOrNull()
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                if (failure == null) {
+                    lastDevicePingAt.set(now)
+                    prefs.edit().putLong("last_ping_at", now).apply()
+                    if (first) prefs.edit().putBoolean("registered", true).apply()
+                    flushPendingFeedback()
+                } else if (pingFailureReported.compareAndSet(false, true)) {
                     runCatching {
                         container.crashLogRepository.report(
                             RuntimeException("device ping failed: " + failure.javaClass.simpleName + ": " + (failure.message ?: ""), failure),
@@ -845,6 +1088,8 @@ private suspend fun syncCatalogFromServer(
                         )
                     }
                 }
+            } finally {
+                pingInFlight.set(false)
             }
         }
     }
@@ -916,7 +1161,11 @@ private suspend fun syncCatalogFromServer(
         viewModelScope.launch {
             runCatching { container.crashLogRepository.clearAll() }
                 .onSuccess { crashLogs = emptyList(); onResult(true, null) }
-                .onFailure { onResult(false, "تعذّر مسح سجل الأعطال.") }
+                .onFailure { e ->
+                    val partial = e as? com.salman.herbalencyclopedia.data.repository.PartialDeleteException
+                    if (partial != null) refreshCrashLogs()
+                    onResult(false, if (partial != null) "توقّف المسح قبل اكتماله: حُذف ${partial.deleted} سجلاً فقط." else "تعذّر مسح سجل الأعطال.")
+                }
         }
     }
 
@@ -956,9 +1205,13 @@ private suspend fun syncCatalogFromServer(
 
     private var feedbackJob: Job? = null
 
-    private val feedbackQueue by lazy { com.salman.herbalencyclopedia.data.repository.FeedbackQueue(container.appContext) }
-    private var flushingFeedback = false
+    private enum class FeedbackOutcome { SENT, QUEUED, REJECTED }
 
+    /**
+     * Honest feedback pipeline: the item is persisted first, then sent with an idempotent id.
+     * onDone(true, null) means the server acknowledged it. onDone(false, message) means it was NOT
+     * delivered; the message says whether it stays queued for automatic retry or was rejected.
+     */
     fun submitFeedback(
         targetType: String,
         targetId: String,
@@ -967,47 +1220,73 @@ private suspend fun syncCatalogFromServer(
         senderName: String?,
         onDone: (Boolean, String?) -> Unit
     ) {
+        val text = message.trim()
+        if (text.isEmpty()) {
+            onDone(false, "\u0627\u0643\u062a\u0628 \u0645\u0644\u0627\u062d\u0638\u062a\u0643 \u0623\u0648\u0644\u0627\u064b.")
+            return
+        }
         viewModelScope.launch {
-            try {
-                val senderUid = identityUid()
-                withTimeoutOrNull(5000) {
-                    container.feedbackRepository.submitFeedback(targetType, targetId, targetName, message, senderName, senderUid)
-                    true
-                }
-                onDone(true, null)
-            } catch (e: Exception) {
-                onDone(false, HerbRepository.describeError(e))
+            val item = feedbackQueue.add(targetType, targetId, targetName, text, senderName)
+            when (sendPendingFeedback(item, FEEDBACK_SEND_TIMEOUT_MS)) {
+                FeedbackOutcome.SENT -> onDone(true, null)
+                FeedbackOutcome.QUEUED -> onDone(false, "\u062a\u0639\u0630\u0651\u0631 \u0627\u0644\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0646. \u062d\u0641\u0638\u062a \u0645\u0644\u0627\u062d\u0638\u062a\u0643 \u0639\u0644\u0649 \u062c\u0647\u0627\u0632\u0643 \u0648\u0633\u062a\u064f\u0631\u0633\u064e\u0644 \u062a\u0644\u0642\u0627\u0626\u064a\u0627\u064b \u0639\u0646\u062f \u062a\u0648\u0641\u0631 \u0627\u0644\u0627\u062a\u0635\u0627\u0644.")
+                FeedbackOutcome.REJECTED -> onDone(false, "\u0631\u0641\u0636 \u0627\u0644\u062e\u064e\u062f\u0645 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629 \u0648\u0644\u0645 \u062a\u064f\u0631\u0633\u064e\u0644.")
+            }
+        }
+    }
+
+    private suspend fun sendPendingFeedback(
+        item: com.salman.herbalencyclopedia.data.repository.PendingFeedback,
+        timeoutMs: Long
+    ): FeedbackOutcome {
+        val uid = container.authRepository.currentUser?.uid
+            ?: withTimeoutOrNull(5000) { container.authRepository.ensureAnonymousUid() }
+            ?: return FeedbackOutcome.QUEUED
+        return try {
+            val done = withTimeoutOrNull(timeoutMs) {
+                container.feedbackRepository.submitPending(item, uid)
+                true
+            }
+            if (done == true) {
+                feedbackQueue.remove(item.id)
+                FeedbackOutcome.SENT
+            } else {
+                FeedbackOutcome.QUEUED
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (com.salman.herbalencyclopedia.data.repository.isPermanentFirestoreError(e)) {
+                android.util.Log.w("AppViewModel", "feedback rejected by server", e)
+                feedbackQueue.remove(item.id)
+                FeedbackOutcome.REJECTED
+            } else {
+                android.util.Log.w("AppViewModel", "feedback send failed, kept in queue", e)
+                FeedbackOutcome.QUEUED
             }
         }
     }
 
     fun flushPendingFeedback() {
-        if (flushingFeedback) return
-        flushingFeedback = true
+        if (!flushingFeedback.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                val uid = container.authRepository.currentUser?.uid ?: return@launch
                 for (item in feedbackQueue.all()) {
-                    val sent = withTimeoutOrNull(8000) {
-                        container.feedbackRepository.submitFeedback(
-                            item.targetType, item.targetId, item.targetName, item.message, item.senderName, uid
-                        )
-                        true
-                    }
-                    if (sent == true) feedbackQueue.remove(item.id) else break
+                    if (sendPendingFeedback(item, FEEDBACK_FLUSH_TIMEOUT_MS) == FeedbackOutcome.QUEUED) break
                 }
             } finally {
-                flushingFeedback = false
+                flushingFeedback.set(false)
             }
         }
     }
 
     fun onNetworkAvailable() {
-        if (!BuildConfig.HAS_ADMIN) {
-            lastDevicePingAt = 0L
-            pingDeviceIfDue()
-        }
+        if (!BuildConfig.HAS_ADMIN) pingDeviceIfDue()
         flushPendingFeedback()
+        // Recovery after reconnection: restart Semo listeners that gave up after bounded retries.
+        startLearnedListener()
+        startWebHerbsListener()
+        if (!isAdmin) startCatalogMetaListener()
     }
 
     fun loadFeedback() {

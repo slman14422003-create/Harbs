@@ -24,6 +24,7 @@ import com.salman.herbalencyclopedia.ui.components.GlassSurface
 import com.salman.herbalencyclopedia.ui.components.HerbTileCard
 import com.salman.herbalencyclopedia.ui.components.ImageScrim
 import com.salman.herbalencyclopedia.ui.components.SectionTitle
+import com.salman.herbalencyclopedia.ui.components.TranslationNotice
 import com.salman.herbalencyclopedia.ui.components.categoryAccent
 import com.salman.herbalencyclopedia.ui.theme.LocalAppColors
 import com.salman.herbalencyclopedia.ui.theme.OnImage
@@ -92,7 +93,6 @@ private fun tokensOf(text: String): Set<String> {
     return out
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HerbDetailScreen(
     herb: Herb,
@@ -103,6 +103,36 @@ fun HerbDetailScreen(
     relatedHerbs: List<Herb> = emptyList(),
     onRelatedClick: (Herb) -> Unit = {},
     onAskSimo: () -> Unit = {}
+) {
+    var showOriginal by rememberSaveable(herb.id) { mutableStateOf(false) }
+    val displayed = if (showOriginal) herb.asOriginal() else herb
+    HerbDetailBody(
+        herb = displayed,
+        isFavorite = isFavorite,
+        onBack = onBack,
+        onToggleFavorite = onToggleFavorite,
+        onReportIssue = onReportIssue,
+        relatedHerbs = relatedHerbs,
+        onRelatedClick = onRelatedClick,
+        onAskSimo = onAskSimo,
+        translationNotice = if (herb.translation != null) {
+            { TranslationNotice(herb.translation, showOriginal, { showOriginal = !showOriginal }, Modifier.padding(horizontal = Spacing.md)) }
+        } else null
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HerbDetailBody(
+    herb: Herb,
+    isFavorite: Boolean,
+    onBack: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onReportIssue: () -> Unit,
+    relatedHerbs: List<Herb> = emptyList(),
+    onRelatedClick: (Herb) -> Unit = {},
+    onAskSimo: () -> Unit = {},
+    translationNotice: (@Composable () -> Unit)? = null
 ) {
     val colors = LocalAppColors.current
     val context = LocalContext.current
@@ -172,6 +202,9 @@ fun HerbDetailScreen(
                             }
                         }
                     }
+                }
+                if (translationNotice != null) {
+                    item(key = "translation_notice") { translationNotice() }
                 }
                 if (badges.isNotEmpty()) {
                     item(key = "badges") {

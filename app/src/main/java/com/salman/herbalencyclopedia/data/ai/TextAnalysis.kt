@@ -218,3 +218,10 @@ internal fun richWordsOf(text: String): Set<String> {
 
 internal fun containsAnyWord(qNorm: String, terms: List<String>): Boolean =
     terms.any { containsWord(qNorm, it) }
+
+/** Full-content hash of every searchable field, so any edit (even same-length) invalidates search caches/indexes. */
+internal fun herbContentHash(h: Herb): Int {
+    var a = 17
+    for (s in arrayOf(h.id, h.name, h.scientificName, h.benefits, h.warnings, h.harms, h.usage, h.notes)) a = 31 * a + s.hashCode()
+    return a
+}

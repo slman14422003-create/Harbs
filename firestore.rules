@@ -29,8 +29,9 @@ service cloud.firestore {
     function validHerb(data) {
       return data.keys().hasOnly([
           'name', 'category_id', 'benefits', 'warnings', 'harms', 'usage',
-          'notes', 'image_url', 'scientific_name', 'created_at', 'updated_at'
+          'notes', 'image_url', 'scientific_name', 'seasons', 'created_at', 'updated_at'
         ])
+        && (!('seasons' in data) || (data.seasons is list && data.seasons.size() <= 4))
         && isString(data.name, 200)
         && isOptString(data, 'category_id', 150)
         && isOptString(data, 'scientific_name', 300)
@@ -63,6 +64,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Anonymous, aggregate-only counter behind the "most searched" shelf: one number per herb, no user data.
+    match /herb_stats/{herbId} {
+      allow get, list: if true;
+      allow create: if isSignedIn()
+        && exists(/databases/$(database)/documents/herbs/$(herbId))
+        && request.resource.data.keys().hasOnly(['search_hits', 'updated_at'])
+        && request.resource.data.search_hits == 1
+        && isCurrentTime(request.resource.data.updated_at);
+      allow update: if isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['search_hits', 'updated_at'])
+        && request.resource.data.search_hits == resource.data.search_hits + 1
+        && isCurrentTime(request.resource.data.updated_at);
+      allow delete: if isAdmin();
+    }
+
     match /categories/{categoryId} {
       allow get, list: if true;
       allow create, update: if isAdmin() && validCategory(request.resource.data);
@@ -91,53 +107,101 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    function isCurrentTime(ts) {
+      return ts == request.time;
+    }
+
     match /semo_trained/{docId} {
       allow get, list: if true;
       allow create, update, delete: if isAdmin();
     }
 
+    // Learned answers: user submissions are always created as 'pending' and are
+    // invisible to other users until an administrator sets status == 'approved'.
+    // Text fields are immutable after creation; votes are one-per-uid.
     match /semo_learned/{docId} {
-      allow get, list: if true;
+      allow get, list: if isAdmin() || resource.data.status == 'approved';
+
       allow create: if isSignedIn()
-        && request.resource.data.keys().hasOnly(['pattern', 'response', 'upvotes', 'downvotes', 'voters', 'created_at', 'updated_at'])
+        && docId.matches('[0-9a-f]{32}')
+        && request.resource.data.keys().hasOnly([
+          'pattern', 'response', 'status', 'submitted_by', 'upvotes', 'downvotes',
+          'voters', 'down_voters', 'created_at', 'updated_at'
+        ])
+        && request.resource.data.keys().hasAll([
+          'pattern', 'response', 'status', 'submitted_by', 'upvotes', 'downvotes',
+          'voters', 'down_voters', 'created_at', 'updated_at'
+        ])
         && isString(request.resource.data.pattern, 500)
+        && request.resource.data.pattern.size() >= 3
         && isString(request.resource.data.response, 5000)
+        && request.resource.data.response.size() >= 3
+        && request.resource.data.status == 'pending'
+        && request.resource.data.submitted_by == request.auth.uid
         && request.resource.data.upvotes == 1
         && request.resource.data.downvotes == 0
-        && request.resource.data.voters == [request.auth.uid];
-      allow update: if isSignedIn() && (
-        (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'voters', 'updated_at'])
-          && request.auth.uid in request.resource.data.voters
-          && !(request.auth.uid in resource.data.get('voters', []))
-          && request.resource.data.voters.size() == resource.data.get('voters', []).size() + 1
-          && request.resource.data.upvotes == resource.data.upvotes + 1
-        ) || (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downvotes', 'updated_at'])
-          && request.resource.data.downvotes == resource.data.downvotes + 1
-        )
+        && request.resource.data.voters == [request.auth.uid]
+        && request.resource.data.down_voters == []
+        && isCurrentTime(request.resource.data.created_at)
+        && isCurrentTime(request.resource.data.updated_at);
+
+      allow update: if (
+        // Administrator moderation: only status fields may change, and the actor must be the admin.
+        isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'reviewed_by', 'reviewed_at', 'rejection_reason', 'updated_at'])
+        && request.resource.data.status in ['approved', 'rejected', 'pending']
+        && request.resource.data.reviewed_by == request.auth.uid
+        && isOptString(request.resource.data, 'rejection_reason', 500)
+      ) || (
+        // Upvote: once per uid; status/pattern/response can never change here.
+        isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'voters', 'updated_at'])
+        && request.auth.uid in request.resource.data.voters
+        && !(request.auth.uid in resource.data.voters)
+        && !(request.auth.uid in resource.data.down_voters)
+        && request.resource.data.voters.size() == resource.data.voters.size() + 1
+        && request.resource.data.upvotes == resource.data.upvotes + 1
+        && isCurrentTime(request.resource.data.updated_at)
+      ) || (
+        // Downvote: once per uid.
+        isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downvotes', 'down_voters', 'updated_at'])
+        && request.auth.uid in request.resource.data.down_voters
+        && !(request.auth.uid in resource.data.down_voters)
+        && !(request.auth.uid in resource.data.voters)
+        && request.resource.data.down_voters.size() == resource.data.down_voters.size() + 1
+        && request.resource.data.downvotes == resource.data.downvotes + 1
+        && isCurrentTime(request.resource.data.updated_at)
       );
       allow delete: if isAdmin();
     }
 
+    // Web herbs: never readable by non-admins unless approved == true.
     match /semo_web_herbs/{docId} {
-      allow get, list: if true;
+      allow get, list: if isAdmin() || resource.data.approved == true;
       allow create: if isSignedIn()
+        && docId.size() <= 150
         && request.resource.data.keys().hasOnly([
           'name', 'aliases', 'latin_name', 'benefits', 'usage', 'warnings',
-          'harms', 'notes', 'alias_of', 'approved', 'grounded', 'created_at'
+          'harms', 'notes', 'alias_of', 'approved', 'grounded', 'submitted_by', 'created_at'
         ])
+        && request.resource.data.keys().hasAll(['name', 'approved', 'submitted_by', 'created_at'])
         && isString(request.resource.data.name, 200)
+        && request.resource.data.name.size() > 0
         && request.resource.data.approved == false
+        && request.resource.data.submitted_by == request.auth.uid
+        && isCurrentTime(request.resource.data.created_at)
         && request.resource.data.aliases is list
         && request.resource.data.aliases.size() <= 10
-        && isString(request.resource.data.latin_name, 200)
-        && isString(request.resource.data.benefits, 5000)
-        && isString(request.resource.data.usage, 5000)
-        && isString(request.resource.data.warnings, 5000)
-        && isString(request.resource.data.harms, 5000)
-        && isString(request.resource.data.notes, 3000)
-        && isString(request.resource.data.alias_of, 200);
+        && isOptString(request.resource.data, 'latin_name', 200)
+        && isOptString(request.resource.data, 'benefits', 5000)
+        && isOptString(request.resource.data, 'usage', 5000)
+        && isOptString(request.resource.data, 'warnings', 5000)
+        && isOptString(request.resource.data, 'harms', 5000)
+        && isOptString(request.resource.data, 'notes', 3000)
+        && isOptString(request.resource.data, 'alias_of', 200)
+        && (!('grounded' in request.resource.data) || request.resource.data.grounded is bool);
       allow update, delete: if isAdmin();
     }
 
@@ -152,35 +216,78 @@ service cloud.firestore {
         && request.resource.data.count == resource.data.count + 1;
     }
 
+    // Append-only moderation audit trail written by the administrator.
+    match /semo_audit/{entryId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['action', 'collection', 'target_id', 'actor', 'note', 'at'])
+        && request.resource.data.actor == request.auth.uid
+        && request.resource.data.action in ['approve', 'reject', 'reopen', 'delete']
+        && isString(request.resource.data.collection, 60)
+        && isString(request.resource.data.target_id, 200)
+        && isOptString(request.resource.data, 'note', 500)
+        && isCurrentTime(request.resource.data.at);
+      allow update, delete: if false;
+    }
+
     match /blocked_users/{uid} {
       allow get: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin();
     }
 
+    // Feedback: the document id is a client-generated UUID so a retry is idempotent
+    // (an identical re-write is allowed, anything else is rejected). Identity comes
+    // only from request.auth.uid; client-supplied sender_uid must match it.
     match /feedback/{feedbackId} {
-      allow create: if isString(request.resource.data.sender_uid, 64)
-        && request.resource.data.sender_uid.size() >= 8
-        && (request.auth == null || request.resource.data.sender_uid == request.auth.uid
-            || request.resource.data.sender_uid.size() == 32)
-        && !exists(/databases/$(database)/documents/blocked_users/$(request.resource.data.sender_uid))
+      allow create: if isSignedIn()
+        && feedbackId.matches('[0-9a-fA-F-]{36}')
+        && request.resource.data.keys().hasOnly([
+          'target_type', 'target_id', 'target_name', 'message', 'sender_name', 'sender_uid', 'created_at'
+        ])
+        && request.resource.data.keys().hasAll(['message', 'sender_uid', 'created_at'])
+        && request.resource.data.sender_uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/blocked_users/$(request.auth.uid))
         && isString(request.resource.data.message, 5000)
         && request.resource.data.message.size() > 0
         && isOptString(request.resource.data, 'target_type', 100)
         && isOptString(request.resource.data, 'target_id', 300)
         && isOptString(request.resource.data, 'target_name', 300)
-        && isOptString(request.resource.data, 'sender_name', 200);
+        && isOptString(request.resource.data, 'sender_name', 200)
+        && request.resource.data.created_at is timestamp
+        && request.resource.data.created_at > request.time - duration.value(7, 'd')
+        && request.resource.data.created_at <= request.time + duration.value(5, 'm');
+      allow update: if isSignedIn()
+        && resource.data.sender_uid == request.auth.uid
+        && request.resource.data == resource.data;
       allow get, list, delete: if isAdmin();
-      allow update: if false;
     }
 
+    // Devices: a device document may only be written by the account whose uid is the document id.
     match /devices/{deviceId} {
-      allow get, list, delete: if isAdmin();
-      allow create, update: if deviceId.size() >= 8
-        && deviceId.size() <= 64
-        && isOptString(request.resource.data, 'edition', 20)
+      allow get: if isAdmin() || (isSignedIn() && deviceId == request.auth.uid);
+      allow list, delete: if isAdmin();
+      allow create: if isSignedIn()
+        && deviceId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['last_seen', 'first_seen', 'edition', 'app_version', 'version_code'])
+        && request.resource.data.keys().hasAll(['last_seen', 'edition', 'version_code'])
+        && isCurrentTime(request.resource.data.last_seen)
+        && (!('first_seen' in request.resource.data) || isCurrentTime(request.resource.data.first_seen))
+        && request.resource.data.edition in ['public', 'full']
         && isOptString(request.resource.data, 'app_version', 50)
-        && (!('version_code' in request.resource.data) || request.resource.data.version_code is int);
+        && request.resource.data.version_code is int
+        && request.resource.data.version_code >= 0
+        && request.resource.data.version_code < 100000000;
+      allow update: if isSignedIn()
+        && deviceId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_seen', 'edition', 'app_version', 'version_code'])
+        && request.resource.data.edition in ['public', 'full']
+        && isOptString(request.resource.data, 'app_version', 50)
+        && request.resource.data.version_code is int
+        && request.resource.data.version_code >= 0
+        && request.resource.data.version_code < 100000000
+        && isCurrentTime(request.resource.data.last_seen)
+        && request.time > resource.data.last_seen + duration.value(5, 'm');
     }
 
     match /crash_logs/{logId} {
@@ -193,7 +300,9 @@ service cloud.firestore {
         && isOptString(request.resource.data, 'version_name', 50)
         && isOptString(request.resource.data, 'flavor', 20)
         && isOptString(request.resource.data, 'device_model', 100)
-        && isOptString(request.resource.data, 'android_version', 50);
+        && isOptString(request.resource.data, 'android_version', 50)
+        && (!('version_code' in request.resource.data) || request.resource.data.version_code is int)
+        && (!('created_at' in request.resource.data) || request.resource.data.created_at == request.time);
       allow get, list, delete: if isAdmin();
       allow update: if false;
     }

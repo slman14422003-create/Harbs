@@ -26,3 +26,21 @@ app/*.jks
 app/keystore.properties
 app/release.keystore.jks
 app/ai.properties
+
+# Signing material (never commit)
+*.p12
+*.pfx
+*.pem
+**/keystore.properties
+app/*.keystore
+
+# Signing material must never be committed (CI decodes the keystore from a secret at build time)
+app/release.keystore
+app/release.keystore.jks
+app/keystore.properties
+keystore.properties
+*.jks
+*.keystore
+service-account*.json
+tests/rules/node_modules/
+scripts/node_modules/

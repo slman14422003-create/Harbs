@@ -121,6 +121,21 @@ class HerbalApp : Application(), ImageLoaderFactory {
         applicationScope.launch { runCatching { container.preferencesRepository.syncLanguageMirror() } }
     }
 
+    /**
+     * Drops the in-memory search caches when the system asks for memory. Caches are rebuilt lazily on the next
+     * search, so this only trades a little CPU later for RAM now.
+     */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val lowMemory = level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND
+        if (lowMemory) {
+            com.salman.herbalencyclopedia.data.search.SearchEngine.clearCaches()
+            com.salman.herbalencyclopedia.data.ai.SemanticIndex.clear()
+            com.salman.herbalencyclopedia.data.search.HybridSearch.clearCache()
+        }
+    }
+
     // بدون هذا، Coil (v2.x) لا يعرف كيف يقرأ روابط data: (base64) —
     // فيرجّع لكل AsyncImage بالتطبيق صورة فاشلة/فارغة لأي عشبة صورتها
     // مخزّنة كـ base64. Coil يستخدم هذا الـ ImageLoader تلقائياً لأن

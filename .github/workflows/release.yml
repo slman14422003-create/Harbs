@@ -34,6 +34,9 @@ jobs:
           # وزيادته تلقائيًا (1.0 → 1.1 → 1.2 ...). fetch-depth: 0 = تاريخ كامل.
           fetch-depth: 0
 
+      - name: Set reproducible build timestamp (last commit time)
+        run: echo "BUILD_TIME_MILLIS=$(( $(git log -1 --format=%ct) * 1000 ))" >> "$GITHUB_ENV"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:

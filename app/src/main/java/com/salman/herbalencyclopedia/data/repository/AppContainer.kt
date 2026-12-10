@@ -11,6 +11,7 @@ class AppContainer(context: Context) {
     val preferencesRepository: PreferencesRepository by lazy {
         PreferencesRepository(context.applicationContext)
     }
+    val herbStatsRepository: HerbStatsRepository by lazy { HerbStatsRepository() }
     val feedbackRepository: FeedbackRepository by lazy { FeedbackRepository() }
 
     val deviceStatsRepository: DeviceStatsRepository by lazy { DeviceStatsRepository() }

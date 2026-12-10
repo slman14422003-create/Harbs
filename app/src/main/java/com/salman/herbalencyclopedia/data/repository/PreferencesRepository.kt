@@ -1,6 +1,7 @@
 package com.salman.herbalencyclopedia.data.repository
 
 import android.content.Context
+import android.util.Log
 import com.salman.herbalencyclopedia.BuildConfig
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -22,7 +23,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.File
 import org.json.JSONArray
-import org.json.JSONObject
 import com.salman.herbalencyclopedia.ui.theme.PerformanceMode
 import com.salman.herbalencyclopedia.ui.theme.ThemePalette
 import com.salman.herbalencyclopedia.ui.theme.recommendedPerformanceMode
@@ -30,18 +30,12 @@ import com.salman.herbalencyclopedia.ui.util.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val Context.dataStore by preferencesDataStore(name = "herbal_prefs")
 
 private const val AI_ENTRY_SEP = "\u241F"
-
-data class CatalogSnapshot(
-    val herbs: List<Herb>,
-    val categories: List<Category>,
-    val blends: List<Blend>,
-
-    val lastSyncAt: Long
-)
 
 class PreferencesRepository(private val context: Context) {
 
@@ -123,6 +117,29 @@ class PreferencesRepository(private val context: Context) {
         it[Keys.USE_DYNAMIC_COLOR] ?: false
     }
 
+    /** Theme values read once before the first frame; single source of truth for every initial value. */
+    class ThemeSnapshot(
+        val darkMode: Boolean? = null,
+        val dynamicColor: Boolean = false,
+        val amoled: Boolean = false,
+        val fontScale: Int = 0,
+        val glassLevel: Int = 3
+    )
+
+    @Volatile
+    var themeSnapshot: ThemeSnapshot = ThemeSnapshot()
+        private set
+
+    suspend fun preloadTheme() {
+        themeSnapshot = ThemeSnapshot(
+            darkMode = darkMode.first(),
+            dynamicColor = dynamicColor.first(),
+            amoled = amoled.first(),
+            fontScale = fontScale.first(),
+            glassLevel = glassLevel.first()
+        )
+    }
+
     val fontScale: Flow<Int> = prefFlow { it[Keys.FONT_SCALE] ?: 0 }
 
     val amoled: Flow<Boolean> = prefFlow { it[Keys.AMOLED] ?: false }
@@ -165,6 +182,7 @@ class PreferencesRepository(private val context: Context) {
         private const val LANGUAGE_MIRROR_FILE = "language_mirror"
         private const val LANGUAGE_MIRROR_KEY = "app_language"
         private const val CATALOG_FILE_NAME = "catalog_cache.json"
+        private const val TAG = "PreferencesRepo"
 
         fun getSavedLanguageCode(context: Context): String =
             context.getSharedPreferences(LANGUAGE_MIRROR_FILE, Context.MODE_PRIVATE)
@@ -312,21 +330,33 @@ class PreferencesRepository(private val context: Context) {
     @Volatile
     private var legacyCatalogCleared = false
 
+    private val catalogMutex = Mutex()
+
     suspend fun loadCachedCatalog(): CatalogSnapshot? = withContext(Dispatchers.IO) {
-        runCatching { readCatalogFile() }.getOrNull() ?: runCatching { readLegacyCatalog() }.getOrNull()
+        catalogMutex.withLock {
+            when (val result = CatalogCacheCodec.read(catalogFile)) {
+                is CatalogCacheRead.Ok -> return@withLock result.snapshot
+                is CatalogCacheRead.Missing -> Unit
+                is CatalogCacheRead.Corrupt -> {
+                    Log.w(TAG, "catalog cache corrupt (${result.reason}); discarding", result.cause)
+                    if (!catalogFile.delete() && catalogFile.exists()) {
+                        Log.w(TAG, "could not delete corrupt catalog cache")
+                    }
+                }
+            }
+            try {
+                readLegacyCatalog()
+            } catch (e: org.json.JSONException) {
+                Log.w(TAG, "legacy catalog cache unreadable", e)
+                null
+            }
+        }
     }
 
-    private fun readCatalogFile(): CatalogSnapshot? {
-        val file = catalogFile
-        if (!file.exists() || file.length() == 0L) return null
-        val root = JSONObject(file.readText(Charsets.UTF_8))
-        return CatalogSnapshot(
-            herbs = decodeHerbs(root.getJSONArray("herbs")),
-            categories = decodeCategories(root.getJSONArray("categories")),
-            blends = decodeBlends(root.getJSONArray("blends")),
-            lastSyncAt = root.optLong("last_sync_at", 0L)
-        )
-    }
+    suspend fun forEachCachedHerbPage(pageSize: Int = CatalogCacheCodec.DEFAULT_PAGE_SIZE, onPage: (List<Herb>) -> Unit): HerbPageScan =
+        withContext(Dispatchers.IO) {
+            catalogMutex.withLock { CatalogCacheCodec.forEachHerbPage(catalogFile, pageSize, onPage) }
+        }
 
     private suspend fun readLegacyCatalog(): CatalogSnapshot? {
         val prefs = context.dataStore.data.first()
@@ -342,19 +372,18 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun saveCatalogCache(herbs: List<Herb>, categories: List<Category>, blends: List<Blend>) {
+    suspend fun saveCatalogCache(
+        herbs: List<Herb>,
+        categories: List<Category>,
+        blends: List<Blend>,
+        maxHerbUpdatedAt: Long = 0L
+    ) {
         withContext(Dispatchers.IO) {
-            val root = JSONObject()
-                .put("herbs", encodeHerbs(herbs))
-                .put("categories", encodeCategories(categories))
-                .put("blends", encodeBlends(blends))
-                .put("last_sync_at", System.currentTimeMillis())
-            val target = catalogFile
-            val temp = File(target.parentFile, "$CATALOG_FILE_NAME.tmp")
-            temp.writeText(root.toString(), Charsets.UTF_8)
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
+            catalogMutex.withLock {
+                CatalogCacheCodec.write(
+                    catalogFile,
+                    CatalogSnapshot(herbs, categories, blends, System.currentTimeMillis(), maxHerbUpdatedAt)
+                )
             }
         }
         if (!legacyCatalogCleared) {
@@ -375,26 +404,6 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = version }
     }
 
-    private fun encodeHerbs(herbs: List<Herb>): JSONArray {
-        val array = JSONArray()
-        herbs.forEach { herb ->
-            array.put(
-                JSONObject()
-                    .put("id", herb.id)
-                    .put("name", herb.name)
-                    .put("category_id", herb.categoryId)
-                    .put("benefits", herb.benefits)
-                    .put("warnings", herb.warnings)
-                    .put("harms", herb.harms)
-                    .put("usage", herb.usage)
-                    .put("notes", herb.notes)
-                    .put("image_url", herb.imageUrl)
-                    .put("scientific_name", herb.scientificName)
-            )
-        }
-        return array
-    }
-
     private fun decodeHerbs(array: JSONArray): List<Herb> {
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
@@ -413,19 +422,6 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    private fun encodeCategories(categories: List<Category>): JSONArray {
-        val array = JSONArray()
-        categories.forEach { category ->
-            array.put(
-                JSONObject()
-                    .put("id", category.id)
-                    .put("name", category.name)
-                    .put("icon", category.icon)
-            )
-        }
-        return array
-    }
-
     private fun decodeCategories(array: JSONArray): List<Category> {
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
@@ -435,24 +431,6 @@ class PreferencesRepository(private val context: Context) {
                 icon = o.optString("icon").ifBlank { null }
             )
         }
-    }
-
-    private fun encodeBlends(blends: List<Blend>): JSONArray {
-        val array = JSONArray()
-        blends.forEach { blend ->
-            array.put(
-                JSONObject()
-                    .put("id", blend.id)
-                    .put("name", blend.name)
-                    .put("herb_ids", JSONArray(blend.herbIds))
-                    .put("benefits", blend.benefits)
-                    .put("usage", blend.usage)
-                    .put("warnings", blend.warnings)
-                    .put("notes", blend.notes)
-                    .put("image_url", blend.imageUrl)
-            )
-        }
-        return array
     }
 
     private fun decodeBlends(array: JSONArray): List<Blend> {

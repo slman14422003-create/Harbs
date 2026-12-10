@@ -2,6 +2,7 @@ package com.salman.herbalencyclopedia.data.search
 
 import com.salman.herbalencyclopedia.data.ai.ArabicLexicon
 import com.salman.herbalencyclopedia.data.ai.HerbAssistant
+import com.salman.herbalencyclopedia.data.ai.SafetyCompanion
 import com.salman.herbalencyclopedia.data.ai.SemanticIndex
 import com.salman.herbalencyclopedia.data.model.Herb
 
@@ -32,7 +33,10 @@ object HybridSearch {
     private const val NAME_STRONG = 0.70
     private const val POINTS_PER_NAMED_HERB = 4
     private const val EMBED_CANDIDATES = 12
-    private const val SEMANTIC_FLOOR = 0.20
+    // Cosine against long encyclopedia sentences is naturally small for short queries ("عشبة لزيادة الحليب"),
+    // so the cut is relative to the best semantic hit with a small absolute minimum.
+    private const val SEMANTIC_FLOOR = 0.10
+    private const val SEMANTIC_RELATIVE = 0.50
     private const val RELATIVE_CUTOFF = 0.40
 
     private class EngineInfo(val norm: Double, val isName: Boolean, val kind: MatchField?)
@@ -60,8 +64,7 @@ object HybridSearch {
     private fun dataKey(herbs: List<Herb>): Long {
         var k = herbs.size.toLong()
         for (h in herbs) {
-            k = k * 31 + h.id.hashCode() + h.name.hashCode() + h.benefits.length + h.warnings.length +
-                h.usage.length + h.harms.length + h.notes.length
+            k = k * 1_000_003L + com.salman.herbalencyclopedia.data.ai.herbContentHash(h)
         }
         return k
     }
@@ -71,17 +74,19 @@ object HybridSearch {
             .joinToString(" ") { ArabicLexicon.stripAl(it) }
 
     suspend fun rank(
-        question: String,
+        rawQuestion: String,
         herbs: List<Herb>,
         restrictTo: List<Herb>? = null,
         limit: Int = SearchTuning.maxPoints
     ): Grounding {
         val pool = restrictTo?.takeIf { it.isNotEmpty() } ?: herbs
-        if (pool.isEmpty() || question.isBlank()) return Grounding.EMPTY
+        if (pool.isEmpty() || rawQuestion.isBlank() || limit <= 0) return Grounding.EMPTY
+        val question = ArabicLexicon.clampQuery(rawQuestion)
         val normalized = cacheKeyFor(question)
         if (normalized.isBlank()) return Grounding.EMPTY
         val dk = dataKey(herbs)
-        val key = normalized + "|" + pool.joinToString(",") { it.id } + "|" + limit
+        val poolKey = if (restrictTo == null || pool === herbs) "*" else pool.joinToString(",") { it.id }
+        val key = normalized + "|" + poolKey + "|" + limit + "|" + SearchTuning.signature()
         synchronized(cacheLock) {
             if (cacheDataKey != dk) {
                 cache.clear()
@@ -114,8 +119,9 @@ object HybridSearch {
         val candidates = LinkedHashMap<String, Candidate>()
 
         val semantic = SemanticIndex.rank(question, pool, SEMANTIC_LIMIT)
+        val semanticFloor = maxOf(SEMANTIC_FLOOR, (semantic.firstOrNull()?.score ?: 0.0) * SEMANTIC_RELATIVE)
         for (hit in semantic) {
-            if (hit.score < SEMANTIC_FLOOR) continue
+            if (hit.score < semanticFloor) continue
             val k = hit.herb.id + "\u0001" + hit.field + "\u0001" + hit.text
             val existing = candidates[k]
             if (existing == null) candidates[k] = Candidate(hit.herb, hit.field, hit.text, hit.score)
@@ -174,7 +180,42 @@ object HybridSearch {
             if (kept.size >= limit) break
         }
         if (kept.isEmpty()) return Grounding(emptyList(), ordered.firstOrNull()?.score ?: 0.0)
-        return Grounding(kept, kept.first().score)
+        val guarded = withRecordedCautions(question, kept, pool, limit)
+        return Grounding(guarded, guarded.first().score)
+    }
+
+    /**
+     * Safety beats relevance: for pregnancy / children / medication / chronic-condition questions every herb that
+     * made it into the grounding also carries its most relevant recorded warning, placed before that herb's
+     * other points. Warnings are never trimmed to satisfy [limit]; low-ranked non-safety points are trimmed instead.
+     */
+    private fun withRecordedCautions(
+        question: String,
+        kept: List<GroundedPoint>,
+        pool: List<Herb>,
+        limit: Int
+    ): List<GroundedPoint> {
+        if (!SafetyCompanion.isSensitive(question)) return kept
+        val byId = HashMap<String, Herb>(pool.size * 2)
+        for (h in pool) byId[h.id] = h
+        val out = ArrayList<GroundedPoint>(kept)
+        val herbOrder = LinkedHashSet<String>()
+        for (p in kept) herbOrder += p.herbId
+        val safetyFields = setOf(SafetyCompanion.FIELD_WARNINGS, SafetyCompanion.FIELD_HARMS)
+        for (id in herbOrder.take(3)) {
+            if (out.any { it.herbId == id && it.field in safetyFields }) continue
+            val herb = byId[id] ?: continue
+            val caution = SafetyCompanion.relevantCautions(herb, question, 1).firstOrNull() ?: continue
+            val firstIdx = out.indexOfFirst { it.herbId == id }
+            val ref = out[firstIdx]
+            out.add(firstIdx, GroundedPoint(id, herb.name, caution.field, caution.text, ref.score))
+        }
+        var i = out.size - 1
+        while (out.size > limit && i >= 0) {
+            if (out[i].field !in safetyFields) out.removeAt(i)
+            i--
+        }
+        return out
     }
 
     private fun engineScore(info: EngineInfo): Double =

@@ -12,8 +12,7 @@ import com.salman.herbalencyclopedia.data.translate.TranslationRepository
  * الأساسية) تكراراً. التراجم هنا يدوية ومضبوطة بعناية بدل تمريرها دوماً
  * على ترجمة جوجل، لأنها عبارات قصيرة متكررة تظهر في كل شاشة تقريباً
  * وتستحق دقة أعلى وسرعة فورية بلا أي طلب شبكة. أي نص عربي غير موجود هنا
- * يُترجم تلقائياً وحيّاً عبر [TranslationRepository] (واجهة ترجمة جوجل
- * المجانية) ويُخزَّن مؤقتاً على القرص بعد أول ترجمة — راجع [tr].
+ * يُترجم تلقائياً وحيّاً عبر [TranslationRepository] (ترجمة ML Kit على الجهاز، وتُوسَم كترجمة آلية) ويُخزَّن مؤقتاً في SQLite بعد أول ترجمة — راجع [tr].
  */
 private val staticDictionary: Map<String, String> = mapOf(
     // ── إعادة تصميم الواجهة ──
@@ -193,6 +192,23 @@ fun trData(arabic: String): String {
     val repository = remember(context) { TranslationRepository.shared(context) }
     val translated by produceState(initialValue = arabic, arabic, language) {
         value = repository.translate(arabic, targetLang = "en", sourceLang = "ar")
+    }
+    return translated
+}
+
+/** Like [trData] but keeps provenance, so callers can label machine output and offer the original. */
+@Composable
+fun trDataDetailed(arabic: String): com.salman.herbalencyclopedia.data.translate.TranslatedText {
+    val language = LocalAppLanguage.current
+    val unchanged = com.salman.herbalencyclopedia.data.translate.TranslatedText(arabic, arabic, com.salman.herbalencyclopedia.data.translate.Provenance.ORIGINAL)
+    if (language == AppLanguage.ARABIC || arabic.isBlank()) return unchanged
+    lookupStatic(arabic)?.let {
+        return com.salman.herbalencyclopedia.data.translate.TranslatedText(arabic, it, com.salman.herbalencyclopedia.data.translate.Provenance.REVIEWED)
+    }
+    val context = LocalContext.current
+    val repository = remember(context) { TranslationRepository.shared(context) }
+    val translated by produceState(initialValue = unchanged, arabic, language) {
+        value = repository.translateDetailed(arabic, targetLang = "en", sourceLang = "ar")
     }
     return translated
 }

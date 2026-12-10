@@ -1,4 +1,13 @@
 <resources>
     <string name="app_name">موسوعة الأعشاب الطبية</string>
     <string name="copyright_notice">© 2026 سلمان — موسوعة الأعشاب الطبية. جميع الحقوق محفوظة.</string>
+    <!-- Accessibility: contentDescription of interactive icons / images -->
+    <string name="a11y_add_favorite">إضافة إلى المفضلة</string>
+    <string name="a11y_remove_favorite">إزالة من المفضلة</string>
+    <string name="a11y_send">إرسال</string>
+    <string name="a11y_herb_image_preview">صورة العشبة، اضغط للمعاينة</string>
+    <string name="a11y_choose_category">اختيار التصنيف</string>
+    <string name="a11y_expand">توسيع</string>
+    <string name="a11y_collapse">طيّ</string>
+    <string name="a11y_zoomable_image">صورة قابلة للتكبير</string>
 </resources>

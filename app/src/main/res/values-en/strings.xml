@@ -1,4 +1,13 @@
 <resources>
     <string name="app_name">Herbal Encyclopedia</string>
     <string name="copyright_notice">© 2026 Salman — Herbal Encyclopedia. All rights reserved.</string>
+    <!-- Accessibility: contentDescription of interactive icons / images -->
+    <string name="a11y_add_favorite">Add to favorites</string>
+    <string name="a11y_remove_favorite">Remove from favorites</string>
+    <string name="a11y_send">Send</string>
+    <string name="a11y_herb_image_preview">Herb image, tap to preview</string>
+    <string name="a11y_choose_category">Choose category</string>
+    <string name="a11y_expand">Expand</string>
+    <string name="a11y_collapse">Collapse</string>
+    <string name="a11y_zoomable_image">Zoomable image</string>
 </resources>

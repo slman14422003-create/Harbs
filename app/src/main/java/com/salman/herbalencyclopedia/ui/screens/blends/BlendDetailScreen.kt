@@ -47,6 +47,28 @@ fun BlendDetailScreen(
     onDelete: () -> Unit,
     onReportIssue: () -> Unit
 ) {
+    var showOriginal by androidx.compose.runtime.saveable.rememberSaveable(blend.id) { mutableStateOf(false) }
+    val notice: (@Composable () -> Unit)? = if (blend.translation != null) {
+        { com.salman.herbalencyclopedia.ui.components.TranslationNotice(blend.translation, showOriginal, { showOriginal = !showOriginal }) }
+    } else null
+    BlendDetailBody(
+        if (showOriginal) blend.asOriginal() else blend,
+        ingredientHerbs, isAdmin, onBack, onIngredientClick, onEdit, onDelete, onReportIssue, notice
+    )
+}
+
+@Composable
+private fun BlendDetailBody(
+    blend: Blend,
+    ingredientHerbs: List<Herb>,
+    isAdmin: Boolean,
+    onBack: () -> Unit,
+    onIngredientClick: (Herb) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onReportIssue: () -> Unit,
+    translationNotice: (@Composable () -> Unit)?
+) {
     var confirmDelete by remember { mutableStateOf(false) }
 
     val sections = listOf(
@@ -88,6 +110,7 @@ fun BlendDetailScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (translationNotice != null) item(key = "translation_notice") { translationNotice() }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!blend.imageUrl.isNullOrBlank()) {

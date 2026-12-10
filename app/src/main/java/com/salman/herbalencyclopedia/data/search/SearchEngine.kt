@@ -36,6 +36,7 @@ data class SearchResults(
 object SearchEngine {
 
     private const val MAX_SUGGESTIONS = 30
+    private const val MAX_UI_QUERY_CHARS = 300
     private const val SNIPPET_MAX_CHARS = 90
     private const val SNIPPET_WORDS_BEFORE = 3
     private const val SNIPPET_WORDS_AFTER = 12
@@ -86,7 +87,9 @@ object SearchEngine {
         val nameCore: String,
         val nameTokens: List<String>,
         val fields: List<FieldIndex>,
-        val allStems: Set<String>
+        val allStems: Set<String>,
+        /** Secondary names (e.g. the scientific name) scored like the primary name but never above an exact primary match. */
+        val altNames: List<Pair<String, List<String>>> = emptyList()
     )
 
     private class IndexCache(val source: Any, val extra: Any?, val docs: List<DocIndex>)
@@ -105,11 +108,13 @@ object SearchEngine {
         return FieldIndex(kind, trimmed, fieldCore, stems)
     }
 
-    private fun docIndex(name: String, fields: List<FieldIndex>): DocIndex {
+    private fun docIndex(name: String, fields: List<FieldIndex>, altNames: List<String> = emptyList()): DocIndex {
         val nameCore = core(name)
         val stems = HashSet<String>()
         for (field in fields) stems.addAll(field.stems)
-        return DocIndex(nameCore, tokensOf(nameCore), fields, stems)
+        val alts = altNames.map { core(it) }.filter { it.isNotEmpty() && it != nameCore }.distinct()
+            .map { it to tokensOf(it) }
+        return DocIndex(nameCore, tokensOf(nameCore), fields, stems, alts)
     }
 
     private suspend fun herbIndex(herbs: List<Herb>): List<DocIndex> {
@@ -128,7 +133,8 @@ object SearchEngine {
                     fieldIndex(MatchField.HARMS, herb.harms),
                     fieldIndex(MatchField.NOTES, herb.notes),
                     fieldIndex(MatchField.CATEGORY, categoryName)
-                )
+                ),
+                altNames = listOf(herb.scientificName)
             )
         }
         herbCache = IndexCache(herbs, categoryNames, docs)
@@ -220,7 +226,7 @@ object SearchEngine {
     }
 
     private fun prepare(raw: String): Query? {
-        val queryCore = core(raw)
+        val queryCore = core(ArabicLexicon.clampQuery(raw, MAX_UI_QUERY_CHARS))
         if (queryCore.isBlank()) return null
         val tokens = tokensOf(queryCore)
         if (tokens.isEmpty()) return null
@@ -238,9 +244,18 @@ object SearchEngine {
     private class NameScore(val score: Int, val tier: MatchTier)
 
     private fun scoreName(doc: DocIndex, q: Query): NameScore? {
-        val nameCore = doc.nameCore
+        var best = scoreNameAgainst(doc.nameCore, doc.nameTokens, q)
+        if (best != null && best.score >= 100) return best
+        for ((altCore, altTokens) in doc.altNames) {
+            val alt = scoreNameAgainst(altCore, altTokens, q) ?: continue
+            val capped = NameScore(minOf(alt.score, 90), alt.tier)
+            if (best == null || capped.score > best.score) best = capped
+        }
+        return best
+    }
+
+    private fun scoreNameAgainst(nameCore: String, nameTokens: List<String>, q: Query): NameScore? {
         if (nameCore.isEmpty()) return null
-        val nameTokens = doc.nameTokens
         if (nameCore == q.core) return NameScore(100, MatchTier.MATCH)
         if (nameTokens.isNotEmpty()) {
             if (q.tokens.all { qt -> nameTokens.any { sameWord(qt, it) } }) return NameScore(92, MatchTier.MATCH)
@@ -279,6 +294,15 @@ object SearchEngine {
                     ArabicLexicon.editDistanceAtMost(nt, qt, limit) <= limit
             }
             if (typo) return NameScore(55, MatchTier.SUGGESTION)
+        } else if (q.contentTokens.isNotEmpty()) {
+            // Typos inside a longer query ("فوائد الزنجبل"): every content token of >= 4 chars may be one edit away.
+            val typo = q.contentTokens.any { qt ->
+                qt.length >= 4 && nameTokens.any { nt ->
+                    nt.length >= 4 && kotlin.math.abs(nt.length - qt.length) <= 1 &&
+                        ArabicLexicon.editDistanceAtMost(nt, qt, if (qt.length >= 7) 2 else 1) <= (if (qt.length >= 7) 2 else 1)
+                }
+            }
+            if (typo) return NameScore(50, MatchTier.SUGGESTION)
         }
         if (q.contentTokens.any { qt -> qt.length >= 3 && nameTokens.any { nt -> nt.length > qt.length && nt.contains(qt) } }) {
             return NameScore(52, MatchTier.SUGGESTION)
@@ -344,9 +368,9 @@ object SearchEngine {
         return text
     }
 
-    private suspend fun <T> collect(items: List<T>, docs: List<DocIndex>, q: Query): List<SearchHit<T>> {
-        val matches = ArrayList<SearchHit<T>>()
-        val suggestions = ArrayList<SearchHit<T>>()
+    private suspend fun <T> collect(items: List<T>, docs: List<DocIndex>, q: Query, idOf: (T) -> String): List<SearchHit<T>> {
+        val matches = ArrayList<Pair<SearchHit<T>, String>>()
+        val suggestions = ArrayList<Pair<SearchHit<T>, String>>()
         val count = minOf(items.size, docs.size)
         for (i in 0 until count) {
             if ((i and CANCEL_CHECK_MASK) == 0) coroutineContext.ensureActive()
@@ -354,7 +378,7 @@ object SearchEngine {
             val nameScore = scoreName(doc, q)
             if (nameScore != null) {
                 val hit = SearchHit(items[i], nameScore.tier, nameScore.score)
-                if (nameScore.tier == MatchTier.MATCH) matches += hit else suggestions += hit
+                if (nameScore.tier == MatchTier.MATCH) matches += hit to doc.nameCore else suggestions += hit to doc.nameCore
                 continue
             }
             val fieldScore = scoreFields(doc, q) ?: continue
@@ -364,11 +388,23 @@ object SearchEngine {
                 score = fieldScore.score,
                 field = fieldScore.field.kind,
                 snippet = makeSnippet(fieldScore.field.raw, q)
-            )
+            ) to doc.nameCore
         }
-        matches.sortByDescending { it.score }
-        suggestions.sortByDescending { it.score }
-        return matches + suggestions.take(MAX_SUGGESTIONS)
+        // Deterministic order: score desc, then name, so the result never depends on Firestore snapshot order.
+        val byScoreThenName = compareByDescending<Pair<SearchHit<T>, String>> { it.first.score }.thenBy { it.second }
+        val seen = HashSet<String>()
+        fun finish(list: List<Pair<SearchHit<T>, String>>): List<SearchHit<T>> =
+            list.sortedWith(byScoreThenName).map { it.first }.filter { seen.add(idOf(it.item)) }
+        val m = finish(matches)
+        val sg = finish(suggestions).take(MAX_SUGGESTIONS)
+        return m + sg
+    }
+
+    /** Drops the cached indexes (called on memory pressure; they are rebuilt lazily on the next query). */
+    fun clearCaches() {
+        herbCache = null
+        blendCache = null
+        categoryCache = null
     }
 
     suspend fun searchAll(
@@ -378,14 +414,14 @@ object SearchEngine {
         categories: List<Category>
     ): SearchResults {
         val q = prepare(query) ?: return SearchResults.Empty
-        val herbHits = collect(herbs, herbIndex(herbs), q)
-        val blendHits = collect(blends, blendIndex(blends, herbs), q)
-        val categoryHits = collect(categories, categoryIndex(categories), q)
+        val herbHits = collect(herbs, herbIndex(herbs), q) { it.id }
+        val blendHits = collect(blends, blendIndex(blends, herbs), q) { it.id }
+        val categoryHits = collect(categories, categoryIndex(categories), q) { it.id }
         return SearchResults(herbHits, blendHits, categoryHits)
     }
 
     suspend fun searchHerbs(query: String, herbs: List<Herb>): List<SearchHit<Herb>> {
         val q = prepare(query) ?: return emptyList()
-        return collect(herbs, herbIndex(herbs), q)
+        return collect(herbs, herbIndex(herbs), q) { it.id }
     }
 }

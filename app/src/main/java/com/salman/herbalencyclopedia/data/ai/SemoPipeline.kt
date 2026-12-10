@@ -20,6 +20,8 @@ import kotlinx.coroutines.withContext
  */
 object SemoPipeline {
 
+    private const val MAX_QUESTION_CHARS = 500
+
     enum class Route { SAFETY_OR_INSTANT, LOCAL_TEXT }
 
     class Request(
@@ -29,7 +31,7 @@ object SemoPipeline {
         val allHerbs: List<Herb>,
         val blends: List<Blend>,
         val focusHerbs: List<Herb>,
-        val context: Context
+        val context: Context? = null
     )
 
     class Hooks(
@@ -61,7 +63,8 @@ object SemoPipeline {
     }
 
     suspend fun run(r: Request, h: Hooks): Result {
-        val question = r.question
+        // Input validation: bounded length so pathological input cannot stall the pipeline.
+        val question = r.question.trim().take(MAX_QUESTION_CHARS)
         val showThinkingBubble = r.showThinkingBubble
         val attached = r.attached
         val allHerbs = r.allHerbs
@@ -92,9 +95,8 @@ object SemoPipeline {
             }
         }
 
-        if (showThinkingBubble && !hasExplicitHerb && !useFollowUp && allHerbs.isNotEmpty() &&
-            !withContext(Dispatchers.Default) { HerbAssistant.hasTrainedMatch(question) }
-        ) {
+        // Population safety (pregnancy, breastfeeding, children) runs BEFORE any trained/learned match.
+        if (showThinkingBubble && !hasExplicitHerb && !useFollowUp && allHerbs.isNotEmpty()) {
             val group = withContext(Dispatchers.Default) { PopulationSafety.detect(question) }
             if (group != null) {
                 val text = withContext(Dispatchers.Default) { PopulationSafety.answer(group, allHerbs) }

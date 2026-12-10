@@ -90,6 +90,44 @@ private const val UI_ENGINEERING_BUILD_TAG = "UI engineering pass • 2026-09"
 
 private enum class SettingsSheet { THEME, PALETTE, FONT, LANGUAGE, PERFORMANCE, GLASS }
 
+/** Settings callbacks grouped by section (replaces ~27 positional lambda parameters). */
+data class AppearanceActions(
+    val onDarkModeChange: (Boolean?) -> Unit,
+    val onDynamicColorChange: (Boolean) -> Unit,
+    val onFontScaleChange: (Int) -> Unit,
+    val onThemePaletteChange: (com.salman.herbalencyclopedia.ui.theme.ThemePalette) -> Unit,
+    val onPerformanceModeChange: (PerformanceMode) -> Unit,
+    val onAppLanguageChange: suspend (AppLanguage) -> Unit,
+    val onGlassLevelChange: (Int) -> Unit = {},
+    val onAmoledChange: (Boolean) -> Unit = {}
+)
+
+data class AccountActions(val onLoginClick: () -> Unit, val onLogoutClick: () -> Unit)
+
+data class InfoActions(
+    val onHelpClick: () -> Unit,
+    val onSupportClick: () -> Unit,
+    val onPrivacyPolicyClick: () -> Unit,
+    val onTermsClick: () -> Unit
+)
+
+data class AdminActions(val onAdminToolsClick: () -> Unit, val onAdminFeedbackClick: () -> Unit)
+
+data class DataActions(
+    val onFavoritesClick: () -> Unit = {},
+    val onSemoClick: () -> Unit = {},
+    val onClearFavorites: () -> Unit = {}
+)
+
+data class SettingsActions(
+    val onBack: () -> Unit,
+    val appearance: AppearanceActions,
+    val account: AccountActions,
+    val info: InfoActions,
+    val admin: AdminActions,
+    val data: DataActions = DataActions()
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -101,29 +139,30 @@ fun SettingsScreen(
     themePalette: com.salman.herbalencyclopedia.ui.theme.ThemePalette,
     performanceMode: PerformanceMode,
     appLanguage: AppLanguage,
-    onBack: () -> Unit,
-    onDarkModeChange: (Boolean?) -> Unit,
-    onDynamicColorChange: (Boolean) -> Unit,
-    onFontScaleChange: (Int) -> Unit,
-    onThemePaletteChange: (com.salman.herbalencyclopedia.ui.theme.ThemePalette) -> Unit,
-    onPerformanceModeChange: (PerformanceMode) -> Unit,
-    onAppLanguageChange: suspend (AppLanguage) -> Unit,
-    onLoginClick: () -> Unit,
-    onLogoutClick: () -> Unit,
-    onHelpClick: () -> Unit,
-    onSupportClick: () -> Unit,
-    onPrivacyPolicyClick: () -> Unit,
-    onTermsClick: () -> Unit,
-    onAdminToolsClick: () -> Unit,
-    onAdminFeedbackClick: () -> Unit,
-    onFavoritesClick: () -> Unit = {},
-    onSemoClick: () -> Unit = {},
-    onClearFavorites: () -> Unit = {},
     glassLevel: Int = 3,
-    onGlassLevelChange: (Int) -> Unit = {},
     amoled: Boolean = false,
-    onAmoledChange: (Boolean) -> Unit = {}
+    actions: SettingsActions
 ) {
+    val onBack = actions.onBack
+    val onDarkModeChange = actions.appearance.onDarkModeChange
+    val onDynamicColorChange = actions.appearance.onDynamicColorChange
+    val onFontScaleChange = actions.appearance.onFontScaleChange
+    val onThemePaletteChange = actions.appearance.onThemePaletteChange
+    val onPerformanceModeChange = actions.appearance.onPerformanceModeChange
+    val onAppLanguageChange = actions.appearance.onAppLanguageChange
+    val onGlassLevelChange = actions.appearance.onGlassLevelChange
+    val onAmoledChange = actions.appearance.onAmoledChange
+    val onLoginClick = actions.account.onLoginClick
+    val onLogoutClick = actions.account.onLogoutClick
+    val onHelpClick = actions.info.onHelpClick
+    val onSupportClick = actions.info.onSupportClick
+    val onPrivacyPolicyClick = actions.info.onPrivacyPolicyClick
+    val onTermsClick = actions.info.onTermsClick
+    val onAdminToolsClick = actions.admin.onAdminToolsClick
+    val onAdminFeedbackClick = actions.admin.onAdminFeedbackClick
+    val onFavoritesClick = actions.data.onFavoritesClick
+    val onSemoClick = actions.data.onSemoClick
+    val onClearFavorites = actions.data.onClearFavorites
     val context = LocalContext.current
     val colors = com.salman.herbalencyclopedia.ui.theme.LocalAppColors.current
     val currentVersionName = remember {

@@ -50,9 +50,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Exposes the .apk file we download in-app (in the private cache dir) to the
-             system package installer via a content:// Uri, as required from API 24+
-             (installers can no longer be given a plain file:// Uri to a private path). -->
+        <!-- Shares admin exports (cacheDir/exports/*.json|*.csv, see AdminToolsScreen.shareFile)
+             through content:// Uris. The in-app APK download path was removed with the updater. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

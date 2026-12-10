@@ -2,9 +2,10 @@ package com.salman.herbalencyclopedia.data.ai
 
 internal val combineIntentWords = listOf("جمع", "دمج", "معا", "معاً", "سوية", "سويا", "نفس الوقت", "تفاعل", "خلط")
 
-internal val safetyIntentWords = listOf("خطر", "اضرار", "أضرار", "تحذير", "حامل", "حمل", "رضاعة", "رضاعه", "طفل", "اطفال", "أطفال", "امان", "أمان", "اثار جانبية", "آثار جانبية")
+internal val safetyIntentWords = listOf("خطر", "اضرار", "أضرار", "تحذير", "حامل", "حمل", "رضاعة", "رضاعه", "طفل", "اطفال", "أطفال", "امان", "أمان", "اثار جانبية", "آثار جانبية",
+    "safe", "safety", "warning", "warnings", "risk", "risks", "harm", "harms", "dangerous", "side effects", "pregnant", "pregnancy", "breastfeeding", "children", "child", "kids")
 
-internal val usageIntentWords = listOf("استخدام", "استعمال", "طريقة", "طريقه", "كيف استخدم", "جرعة", "جرعه", "مقدار")
+internal val usageIntentWords = listOf("استخدام", "استعمال", "طريقة", "طريقه", "كيف استخدم", "جرعة", "جرعه", "مقدار", "how to use", "usage", "dose", "dosage", "prepare")
 
 internal val strictCompareWords = listOf("فرق", "يختلف", "اختلاف", "ايهما", "أيهما", "قارن", "مقارنة")
 
@@ -12,7 +13,8 @@ internal val compareIntentWords = strictCompareWords + listOf("افضل", "أف�
 
 internal val benefitsIntentWords = listOf(
     "فائدة", "فائده", "فوائد", "يفيد", "علاج", "يعالج", "مفيد",
-    "خواص", "خاصية", "منافع", "منفعة", "يشفي", "شافي", "شافية", "علاجي", "علاجية"
+    "خواص", "خاصية", "منافع", "منفعة", "يشفي", "شافي", "شافية", "علاجي", "علاجية",
+    "benefit", "benefits", "good for", "helps", "treat", "treats"
 )
 
 internal val planIntentWords = listOf(

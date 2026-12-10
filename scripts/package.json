@@ -1,0 +1,13 @@
+{
+  "name": "harbs-admin-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Admin-only maintenance scripts (Firebase Admin SDK). Never bundled in the app.",
+  "scripts": {
+    "test": "node --test ./*.test.mjs",
+    "migrate:semo-learned": "node migrate_semo_learned.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}

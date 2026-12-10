@@ -51,6 +51,12 @@ import com.salman.herbalencyclopedia.ui.screens.herbdetail.HerbDetailScreen
 import com.salman.herbalencyclopedia.ui.screens.home.HomeScreen
 import com.salman.herbalencyclopedia.ui.screens.onboarding.WelcomeScreen
 import com.salman.herbalencyclopedia.ui.screens.search.SearchScreen
+import com.salman.herbalencyclopedia.ui.screens.settings.AccountActions
+import com.salman.herbalencyclopedia.ui.screens.settings.AdminActions
+import com.salman.herbalencyclopedia.ui.screens.settings.AppearanceActions
+import com.salman.herbalencyclopedia.ui.screens.settings.DataActions
+import com.salman.herbalencyclopedia.ui.screens.settings.InfoActions
+import com.salman.herbalencyclopedia.ui.screens.settings.SettingsActions
 import com.salman.herbalencyclopedia.ui.screens.settings.SettingsScreen
 import com.salman.herbalencyclopedia.ui.screens.splash.SplashScreen
 import com.salman.herbalencyclopedia.ui.screens.terms.TermsScreen
@@ -63,25 +69,22 @@ import kotlinx.coroutines.launch
 fun HerbalNavGraph(
     appViewModel: AppViewModel,
     preferencesRepository: PreferencesRepository,
-    navController: NavHostController = rememberNavController(),
-
-    pendingDeepLink: String? = null,
-    onDeepLinkHandled: () -> Unit = {}
+    navController: NavHostController = rememberNavController()
 ) {
 
     val smoothMotionAllowed = rememberSmoothMotionAllowed()
     val uiState by appViewModel.uiState.collectAsState()
     val favoriteIds by appViewModel.favoriteIds.collectAsState()
     val webHerbsState by appViewModel.webHerbs.collectAsState()
-    val darkMode by preferencesRepository.darkMode.collectAsState(initial = null)
+    val darkMode by preferencesRepository.darkMode.collectAsState(initial = preferencesRepository.themeSnapshot.darkMode)
 
     val termsAccepted by preferencesRepository.termsAccepted.collectAsState(initial = null)
 
     val semoIntroSeen by preferencesRepository.semoIntroSeen.collectAsState(initial = null)
-    val dynamicColor by preferencesRepository.dynamicColor.collectAsState(initial = true)
-    val fontScale by preferencesRepository.fontScale.collectAsState(initial = 0)
-    val glassLevel by preferencesRepository.glassLevel.collectAsState(initial = 3)
-    val amoled by preferencesRepository.amoled.collectAsState(initial = false)
+    val dynamicColor by preferencesRepository.dynamicColor.collectAsState(initial = preferencesRepository.themeSnapshot.dynamicColor)
+    val fontScale by preferencesRepository.fontScale.collectAsState(initial = preferencesRepository.themeSnapshot.fontScale)
+    val glassLevel by preferencesRepository.glassLevel.collectAsState(initial = preferencesRepository.themeSnapshot.glassLevel)
+    val amoled by preferencesRepository.amoled.collectAsState(initial = preferencesRepository.themeSnapshot.amoled)
     val themePalette by preferencesRepository.themePalette.collectAsState(
         initial = com.salman.herbalencyclopedia.ui.theme.ThemePalette.HERBAL
     )
@@ -250,11 +253,13 @@ fun HerbalNavGraph(
                 composable(Screen.Home.route) {
                     ProvideNavScope {
                         val recentIds by preferencesRepository.recentHerbIds.collectAsState(initial = emptyList())
+                        val searchHits by appViewModel.searchHits.collectAsState()
                         HomeScreen(
                             categories = uiState.categories,
                             herbs = uiState.herbs,
                             favoriteIds = favoriteIds,
                             recentIds = recentIds,
+                            searchHits = searchHits,
                             isLoading = uiState.isLoading,
                             error = uiState.error,
                             isAdmin = appViewModel.isAdmin,
@@ -306,7 +311,52 @@ fun HerbalNavGraph(
                     }
                 }
                 composable(Screen.Favorites.route) { ProvideNavScope { FavoritesScreen(remember(uiState.herbs, favoriteIds) { uiState.herbs.filter { it.id in favoriteIds } }, { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) }, appViewModel::toggleFavorite, { navController.navigate(Screen.AllHerbs.route) { popUpTo(Screen.Home.route); launchSingleTop = true } }) } }
-                composable(Screen.Settings.route) { SettingsScreen(appViewModel.isLoggedIn, appViewModel.isAdmin, darkMode, dynamicColor, fontScale, themePalette, performanceMode, appLanguage, { navController.popBackStack() }, { scope.launch { preferencesRepository.setDarkMode(it) } }, { scope.launch { preferencesRepository.setDynamicColor(it) } }, { scope.launch { preferencesRepository.setFontScale(it) } }, { scope.launch { preferencesRepository.setThemePalette(it) } }, { scope.launch { preferencesRepository.setPerformanceMode(it) } }, { preferencesRepository.setAppLanguage(it) }, { navController.navigate(Screen.Login.route) }, { appViewModel.logout() }, { navController.navigate(Screen.Help.route) }, { navController.navigate(Screen.Support.route) }, { navController.navigate(Screen.PrivacyPolicy.route) }, { navController.navigate(Screen.Terms.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) }, { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }, { navController.navigate(Screen.Favorites.route) }, { navController.navigate(Screen.SemoAssistant.route) }, { appViewModel.clearFavorites() }, glassLevel, { scope.launch { preferencesRepository.setGlassLevel(it) } }, amoled, { scope.launch { preferencesRepository.setAmoled(it) } }) }
+                composable(Screen.Settings.route) {
+                    SettingsScreen(
+                        isLoggedIn = appViewModel.isLoggedIn,
+                        isAdmin = appViewModel.isAdmin,
+                        darkMode = darkMode,
+                        dynamicColor = dynamicColor,
+                        fontScale = fontScale,
+                        themePalette = themePalette,
+                        performanceMode = performanceMode,
+                        appLanguage = appLanguage,
+                        glassLevel = glassLevel,
+                        amoled = amoled,
+                        actions = SettingsActions(
+                            onBack = { navController.popBackStack() },
+                            appearance = AppearanceActions(
+                                onDarkModeChange = { scope.launch { preferencesRepository.setDarkMode(it) } },
+                                onDynamicColorChange = { scope.launch { preferencesRepository.setDynamicColor(it) } },
+                                onFontScaleChange = { scope.launch { preferencesRepository.setFontScale(it) } },
+                                onThemePaletteChange = { scope.launch { preferencesRepository.setThemePalette(it) } },
+                                onPerformanceModeChange = { scope.launch { preferencesRepository.setPerformanceMode(it) } },
+                                onAppLanguageChange = { preferencesRepository.setAppLanguage(it) },
+                                onGlassLevelChange = { scope.launch { preferencesRepository.setGlassLevel(it) } },
+                                onAmoledChange = { scope.launch { preferencesRepository.setAmoled(it) } }
+                            ),
+                            account = AccountActions(
+                                onLoginClick = { navController.navigate(Screen.Login.route) },
+                                onLogoutClick = { appViewModel.logout() }
+                            ),
+                            info = InfoActions(
+                                onHelpClick = { navController.navigate(Screen.Help.route) },
+                                onSupportClick = { navController.navigate(Screen.Support.route) },
+                                onPrivacyPolicyClick = { navController.navigate(Screen.PrivacyPolicy.route) },
+                                onTermsClick = { navController.navigate(Screen.Terms.route) }
+                            ),
+                            admin = AdminActions(
+                                onAdminToolsClick = { if (appViewModel.isAdmin) navController.navigate(Screen.AdminTools.route) },
+                                onAdminFeedbackClick = { if (appViewModel.isAdmin) navController.navigate(Screen.AdminFeedback.route) }
+                            ),
+                            data = DataActions(
+                                onFavoritesClick = { navController.navigate(Screen.Favorites.route) },
+                                onSemoClick = { navController.navigate(Screen.SemoAssistant.route) },
+                                onClearFavorites = { appViewModel.clearFavorites() }
+                            )
+                        )
+                    )
+                }
                 composable(Screen.Search.route) {
                     SearchScreen(
                         herbs = uiState.herbs,
@@ -314,7 +364,10 @@ fun HerbalNavGraph(
                         categories = uiState.categories,
                         favoriteIds = favoriteIds,
                         onBack = { navController.popBackStack() },
-                        onHerbClick = { h -> navController.navigate(Screen.HerbDetail.createRoute(h.id)) },
+                        onHerbClick = { h ->
+                            appViewModel.recordSearchHit(h.id)
+                            navController.navigate(Screen.HerbDetail.createRoute(h.id))
+                        },
                         onBlendClick = { b -> navController.navigate(Screen.BlendDetail.createRoute(b.id)) },
                         onCategoryClick = { c -> navController.navigate(Screen.CategoryHerbs.createRoute(c.id, c.name)) },
                         onToggleFavorite = appViewModel::toggleFavorite
@@ -338,6 +391,7 @@ fun HerbalNavGraph(
                                 else appViewModel.demoteSemoLearning(question)
                             },
 
+                            conversation = appViewModel.semoConversation,
                             webHerbs = webHerbsState,
                             onWebHerbLearned = { appViewModel.contributeWebHerb(it) },
                             onUnanswered = { appViewModel.logUnansweredQuestion(it) },
@@ -495,6 +549,7 @@ fun HerbalNavGraph(
                             onDemoteLearnedExample = { question -> appViewModel.demoteSemoLearning(question) },
                             onLoadRemoteLearned = { cb -> appViewModel.loadRemoteLearned(cb) },
                             onDeleteLearnedForever = { id, pattern, cb -> appViewModel.deleteLearnedForever(id, pattern, cb) },
+                            onModerateLearned = { id, approve, cb -> appViewModel.moderateLearned(id, approve, cb) },
                             onWipeLearned = { cb -> appViewModel.wipeLearned(cb) },
                             onWipeTrained = { cb -> appViewModel.wipeTrained(cb) },
                             onWipeWebKnowledge = { cb -> appViewModel.wipeWebKnowledge(cb) },

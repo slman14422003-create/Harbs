@@ -56,13 +56,13 @@ object DictionaryLexicon {
     private const val ASSET_PATH = "lexicon/ar_synonyms.db"
 
     /**
-     * اسم ملف قاعدة البيانات المنسوخة داخلياً. يتضمّن رقم إصدار عمداً (رُفع
-     * إلى v2 مع التحول لملف غير مضغوط، كي لا يُعاد استخدام أي نسخة v1 قديمة
-     * متروكة من محاولة سابقة فاشلة على نفس الجهاز): إذا تغيّر ملف القاموس
-     * المرفق مستقبلاً، يكفي رفع هذا الرقم كي تُنسخ النسخة الجديدة تلقائياً
-     * على كل الأجهزة (يُنسخ الملف فقط إن لم يكن موجوداً أصلاً بهذا الاسم).
+     * اسم ملف قاعدة البيانات المنسوخة داخلياً. لا يحمل رقم إصدار في اسمه بعد الآن: الإصدار يُتتبَّع عبر
+     * `assets/lexicon/ar_synonyms.db.sha256` وعلامة إصدار بجانب الملف المنسوخ ([LexiconInstaller])،
+     * فيُنسخ القاموس فقط عند تغيّر البصمة (أو فقدان/تلف النسخة المحلية) ويُحذف الاسم القديم `ar_synonyms_v2.db`.
+     * عند استبدال ملف القاموس المرفق يجب تحديث ملف `.sha256` (اختبار الوحدة يفشل إن لم يتطابقا).
      */
-    private const val DB_FILE_NAME = "ar_synonyms_v2.db"
+    private const val DB_FILE_NAME = "ar_synonyms.db"
+    private const val ASSET_VERSION_PATH = "lexicon/ar_synonyms.db.sha256"
 
     @Volatile
     private var db: SQLiteDatabase? = null
@@ -97,37 +97,28 @@ object DictionaryLexicon {
         if (isReady) return
         withContext(Dispatchers.IO) {
             try {
-                val dbFile = context.getDatabasePath(DB_FILE_NAME)
-                if (!dbFile.exists() || dbFile.length() == 0L) {
-                    dbFile.parentFile?.mkdirs()
-                    val tmpFile = File(dbFile.parentFile, "$DB_FILE_NAME.tmp")
-                    context.assets.open(ASSET_PATH).use { assetStream ->
-                        tmpFile.outputStream().use { out ->
-                            assetStream.copyTo(out, bufferSize = 64 * 1024)
-                        }
-                    }
-                    if (!tmpFile.renameTo(dbFile)) {
-                        tmpFile.copyTo(dbFile, overwrite = true)
-                        tmpFile.delete()
-                    }
-                }
-
-                val opened = SQLiteDatabase.openDatabase(
-                    dbFile.path, null, SQLiteDatabase.OPEN_READONLY
+                val installer = LexiconInstaller(
+                    dir = context.getDatabasePath(DB_FILE_NAME).parentFile ?: context.filesDir,
+                    openAsset = { context.assets.open(ASSET_PATH) },
+                    assetVersion = { context.assets.open(ASSET_VERSION_PATH).use { it.readBytes().toString(Charsets.UTF_8) } },
+                    validate = ::probe
                 )
-                opened.rawQuery("SELECT COUNT(*) FROM synonyms", null).use { cursor ->
-                    if (cursor.moveToFirst()) wordCount = cursor.getInt(0)
+                when (val outcome = installer.install()) {
+                    is LexiconInstaller.Outcome.Failed -> throw outcome.error
+                    is LexiconInstaller.Outcome.Ready -> {
+                        if (outcome.restored) Log.w(TAG, "تم استرجاع القاموس من الأصول (السبب: ${outcome.reason})")
+                        val opened = SQLiteDatabase.openDatabase(outcome.file.path, null, SQLiteDatabase.OPEN_READONLY)
+                        opened.rawQuery("SELECT COUNT(*) FROM synonyms", null).use { cursor ->
+                            if (cursor.moveToFirst()) wordCount = cursor.getInt(0)
+                        }
+                        db = opened
+                        lastError = null
+                        isReady = true
+                    }
                 }
-                db = opened
-                lastError = null
-                isReady = true
             } catch (t: Throwable) {
                 // فشل هادئ ومقصود: البحث/سيمو يستمران بلا توسيع قاموس بدل تعطّل التطبيق.
-                // Throwable (وليس Exception فقط) عمداً: يشمل هذا أي OutOfMemoryError
-                // أو خطأ نظام آخر لا يرثه Exception في كوتلن.
-                // يُسجَّل بالكامل في Logcat + يُتاح عبر lastError كي لا يبقى الفشل
-                // غامضاً وراء مؤشر "جارٍ التحميل" الذي لا يميّز بين "لا يزال يعمل"
-                // و"فشل فعلاً" — هذا بالضبط ما كان يصعّب تشخيص العطل سابقاً.
+                // Throwable (وليس Exception فقط) عمداً: يشمل OutOfMemoryError وأخطاء النظام.
                 Log.e(TAG, "فشل تحميل قاموس المرادفات المحلي", t)
                 try { db?.close() } catch (_: Throwable) { /* تجاهل */ }
                 db = null
@@ -137,6 +128,19 @@ object DictionaryLexicon {
             } finally {
                 loadAttempted = true
             }
+        }
+    }
+
+    /** Opens [file] read-only and checks it really is the synonyms table (a truncated/corrupt db throws or is empty). */
+    private fun probe(file: File): Boolean {
+        var database: SQLiteDatabase? = null
+        return try {
+            database = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+            database.rawQuery("SELECT COUNT(*) FROM synonyms", null).use { c -> c.moveToFirst() && c.getInt(0) > 0 }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            try { database?.close() } catch (_: Throwable) { /* ignore */ }
         }
     }
 

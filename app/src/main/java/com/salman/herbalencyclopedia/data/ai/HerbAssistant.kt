@@ -65,7 +65,8 @@ object HerbAssistant {
     fun answer(question: String, herbs: List<Herb>, allowCompare: Boolean = true, blends: List<Blend> = emptyList()): String =
         answerDetailed(question, herbs, allowCompare, blends).text
 
-    fun answerDetailed(question: String, herbs: List<Herb>, allowCompare: Boolean = true, blends: List<Blend> = emptyList()): AssistantReply {
+    fun answerDetailed(rawQuestion: String, herbs: List<Herb>, allowCompare: Boolean = true, blends: List<Blend> = emptyList()): AssistantReply {
+        val question = ArabicLexicon.clampQuery(rawQuestion)
         val qNormSafety = normalize(question)
         crisisReply(qNormSafety)?.let { return AssistantReply(it, false) }
         val reply = answerDetailedCore(question, herbs, allowCompare, blends)
@@ -91,6 +92,8 @@ object HerbAssistant {
         val many = herbs.size > 3
         val specific = herbs.isNotEmpty() && !many
 
+        aliasEquivalenceAnswer(question, herbs)?.let { return AssistantReply(it, false) }
+
         if (isPureGreeting(qNorm)) {
             return AssistantReply(
                 "أهلاً 👋 أنا سيمو، مساعدك الذكي في عالم الأعشاب. اسألني عن أي عشبة تريدها: فوائدها، طريقة استخدامها، تحذيراتها، أو اطلب مني مقارنة بين أكثر من عشبة، وسأجيبك فوراً من بيانات الموسوعة.",
@@ -111,7 +114,7 @@ object HerbAssistant {
                     return AssistantReply(withContextHint(buildCombineAnswer(herbs), question, herbs), false)
                 }
                 "plan" -> if (specific) {
-                    return AssistantReply(withContextHint(buildPlanAnswer(herbs), question, herbs), false)
+                    return AssistantReply(withContextHint(SafetyCompanion.appendTo(buildPlanAnswer(herbs), herbs, question), question, herbs), false)
                 }
             }
         }
@@ -120,6 +123,9 @@ object HerbAssistant {
             val note = "وجدتُ في الموسوعة عشبة واحدة فقط مما ذكرته، وهي ${herbs[0].name}، لذا لا أستطيع المقارنة. هذه معلوماتها:\n\n"
             return AssistantReply(withContextHint(note + buildBenefitsAnswer(herbs, qNorm), question, herbs), false)
         }
+
+        fun guarded(text: String, safetyAlreadyShown: Boolean): String =
+            if (specific && !safetyAlreadyShown) SafetyCompanion.appendTo(text, herbs, question) else text
 
         val combinable = ranked.filter { it == "safety" || it == "usage" || it == "compare" || it == "benefits" }
             .filter { intent ->
@@ -131,7 +137,8 @@ object HerbAssistant {
         if (combinable.size >= 2) {
             val text = if ("compare" in combinable) buildOverview(herbs, comparisonFocus(combinable))
             else buildCombinedAnswer(combinable.take(3), herbs, qNorm)
-            return AssistantReply(withContextHint(text, question, herbs), false)
+            val safetyShown = if ("compare" in combinable) "safety" in combinable else "safety" in combinable.take(3)
+            return AssistantReply(withContextHint(guarded(text, safetyShown), question, herbs), false)
         }
         if (combinable.size == 1) {
             val text = when (combinable.first()) {
@@ -140,7 +147,7 @@ object HerbAssistant {
                 "compare" -> buildOverview(herbs)
                 else -> buildBenefitsAnswer(herbs, qNorm)
             }
-            return AssistantReply(withContextHint(text, question, herbs), false)
+            return AssistantReply(withContextHint(guarded(text, combinable.first() == "safety"), question, herbs), false)
         }
 
         if (many && isSuggestionIntent(qNorm)) {
@@ -149,7 +156,7 @@ object HerbAssistant {
         }
 
         val (text, learnable) = buildGeneralSearchAnswer(question, herbs, blends)
-        return AssistantReply(withContextHint(text, question, herbs), learnable)
+        return AssistantReply(withContextHint(guarded(text, false), question, herbs), learnable)
     }
 
     private fun comparisonFocus(intents: List<String>): Set<String> {
@@ -194,11 +201,39 @@ object HerbAssistant {
         return digest.joinToString("") { "%02x".format(it) }.take(32)
     }
 
+    /**
+     * Mandatory safety gate for learned/cached answers. A learned answer may never be created from,
+     * or served for, a question about pregnancy, breastfeeding, children, medication, chronic disease,
+     * surgery, ages, emergencies or self-harm: those must go through the encyclopedia safety path.
+     */
+    fun isLearnedAnswerAllowed(question: String): Boolean {
+        val qNorm = normalize(question)
+        if (qNorm.isBlank()) return false
+        if (crisisReply(qNorm) != null || redFlagNotice(qNorm) != null) return false
+        return !requiresDoctorNotice(question)
+    }
+
+    /**
+     * Cloud-aware merge. [SharedLearned.Unavailable] keeps local data untouched (temporary failure);
+     * [SharedLearned.Available] is authoritative, so an empty list removes local entries.
+     */
+    fun mergeLearnedExamples(local: List<TrainedExample>, cloud: SharedLearned): List<TrainedExample> =
+        when (cloud) {
+            is SharedLearned.Unavailable -> local
+            is SharedLearned.Available -> mergeAvailable(local, cloud.examples)
+        }
+
+    /** Legacy overload: an empty list is ambiguous here, so local data is kept. */
     fun mergeLearnedExamples(local: List<TrainedExample>, incoming: List<TrainedExample>): List<TrainedExample> {
         if (incoming.isEmpty()) return local
+        return mergeAvailable(local, incoming)
+    }
+
+    private fun mergeAvailable(local: List<TrainedExample>, incoming: List<TrainedExample>): List<TrainedExample> {
         val verified = ArrayList<TrainedExample>()
         val verifiedWords = ArrayList<Set<String>>()
         for (candidate in incoming) {
+            if (!isLearnedAnswerAllowed(candidate.pattern)) continue
             val cWords = richWordsOf(candidate.pattern)
             if (cWords.isEmpty()) continue
             val duplicate = verifiedWords.any { jaccard(it, cWords) >= AiConfig.trainedMatchThreshold }
@@ -267,8 +302,14 @@ object HerbAssistant {
         return HerbResolution(found.toList(), corrections.distinct())
     }
 
-    fun relevantHerbs(question: String, allHerbs: List<Herb>): List<Herb> =
-        resolveHerbs(question, allHerbs).herbs
+    /**
+     * Herbs the question is about. A herb the user explicitly excludes ("عشبة للنوم بدون بابونج") is not "about"
+     * that herb: it is dropped so the question is answered as a general one that honours the exclusion.
+     */
+    fun relevantHerbs(question: String, allHerbs: List<Herb>): List<Herb> {
+        val qNorm = normalize(ArabicLexicon.clampQuery(question))
+        return resolveHerbs(question, allHerbs).herbs.filterNot { isNegatedMention(qNorm, it.name) }
+    }
 
     fun searchPoints(herb: Herb): List<Pair<String, String>> =
         searchableFields.flatMap { (label, getter) -> splitPoints(getter(herb)).map { label to it } }

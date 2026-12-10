@@ -40,12 +40,38 @@ object SemanticIndex {
 
     private fun contentKey(herbs: List<Herb>): Long {
         var k = herbs.size.toLong()
-        for (h in herbs) k = k * 31 + h.id.hashCode() + h.name.hashCode() + h.benefits.length + h.warnings.length + h.usage.length
+        for (h in herbs) k = k * 1_000_003L + herbContentHash(h)
         return k
     }
 
     private fun addFeatures(text: String, weight: Float, out: HashMap<Int, Float>) {
-        for (w in HerbAssistant.searchWords(text)) {
+        addTokenFeatures(HerbAssistant.searchWords(text), weight, out)
+    }
+
+    /** Words that carry no topic in a *query* ("عشبة" in "عشبة للنوم", stop words): they only dilute the cosine score. */
+    private val queryNoise: Set<String> by lazy {
+        val s = HashSet<String>()
+        for (w in suggestionFillerWords + baseStopWordsNorm + queryFillerWords) { s += w; s += ArabicLexicon.stripAl(w) }
+        s
+    }
+
+    /**
+     * Query tokens: noise removed, and for a purpose prefix ("لزيادة"، "للنوم") the unprefixed word is added
+     * *besides* the original (so names that really start with ل, like "لبان" or "ليمون", still match).
+     */
+    private fun queryTokens(question: String): List<String> {
+        val out = ArrayList<String>()
+        for (w in HerbAssistant.searchWords(question)) {
+            if (w in queryNoise) continue
+            out += w
+            if (w.startsWith("لل") && w.length >= 5) out += w.substring(2)
+            else if (w.startsWith("ل") && w.length >= 5) out += w.substring(1)
+        }
+        return out
+    }
+
+    private fun addTokenFeatures(tokens: List<String>, weight: Float, out: HashMap<Int, Float>) {
+        for (w in tokens) {
             val wk = ("w:$w").hashCode()
             out[wk] = (out[wk] ?: 0f) + weight * WORD_BOOST
             val padded = "#$w#"
@@ -112,7 +138,13 @@ object SemanticIndex {
         )
     }
 
+    /** Frees the index (memory pressure); rebuilt lazily by the next [rank]. */
+    fun clear() {
+        synchronized(this) { cached = null }
+    }
+
     private fun indexFor(herbs: List<Herb>): Index {
+        // Content hash (String.hashCode is cached per instance) so in-place edits invalidate the index.
         val key = contentKey(herbs)
         cached?.let { if (it.key == key && it.herbs.size == herbs.size) return it }
         synchronized(this) {
@@ -127,13 +159,14 @@ object SemanticIndex {
      * أقرب [limit] نقطة للسؤال (cosine ∈ 0..1). قائمة فارغة إن لم يوجد شيء يستحق.
      * آمنة للاستدعاء من أي خيط؛ أول استدعاء لقائمة جديدة يبني الفهرس (ثوانٍ قليلة كحد أقصى).
      */
-    fun rank(question: String, herbs: List<Herb>, limit: Int = 12): List<Hit> {
-        if (herbs.isEmpty() || question.isBlank()) return emptyList()
+    fun rank(rawQuestion: String, herbs: List<Herb>, limit: Int = 12): List<Hit> {
+        if (herbs.isEmpty() || rawQuestion.isBlank() || limit <= 0) return emptyList()
+        val question = ArabicLexicon.clampQuery(rawQuestion)
         val index = indexFor(herbs)
         if (index.pointText.isEmpty()) return emptyList()
 
         val q = HashMap<Int, Float>()
-        addFeatures(question, 1f, q)
+        addTokenFeatures(queryTokens(question), 1f, q)
         val original = HerbAssistant.searchWords(question).toSet()
         val extra = HerbAssistant.expandedWords(question) - original
         if (extra.isNotEmpty()) addFeatures(extra.joinToString(" "), EXPANSION_WEIGHT, q)
@@ -162,8 +195,19 @@ object SemanticIndex {
             }
         }
 
-        val order = scores.indices.filter { scores[it] > 0.05f }.sortedByDescending { scores[it] }.take(limit)
-        return order.map { pi ->
+        // Bounded top-k selection (stable for equal scores: lower point index wins), no boxed intermediate lists.
+        val top = IntArray(limit)
+        var found = 0
+        for (i in scores.indices) {
+            val sc = scores[i]
+            if (sc <= 0.05f) continue
+            if (found == top.size && sc <= scores[top[found - 1]]) continue
+            var j = if (found < top.size) found++ else found - 1
+            while (j > 0 && scores[top[j - 1]] < sc) { top[j] = top[j - 1]; j-- }
+            top[j] = i
+        }
+        return (0 until found).map { k ->
+            val pi = top[k]
             Hit(index.herbs[index.pointHerb[pi]], index.pointField[pi], index.pointText[pi], scores[pi].toDouble())
         }
     }

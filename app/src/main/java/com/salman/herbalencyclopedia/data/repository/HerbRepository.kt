@@ -1,5 +1,6 @@
 package com.salman.herbalencyclopedia.data.repository
 
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.AggregateSource
@@ -12,6 +13,7 @@ import com.google.firebase.firestore.Source
 import com.salman.herbalencyclopedia.data.model.Blend
 import com.salman.herbalencyclopedia.data.model.Category
 import com.salman.herbalencyclopedia.data.model.Herb
+import com.salman.herbalencyclopedia.data.sync.CatalogSyncPlanner
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
+import java.util.Date
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.tasks.await
@@ -101,16 +104,24 @@ class HerbRepository(
         }
     }
 
+    /** A page-by-page result that also reports the newest `updated_at` seen (0 when no herb has one). */
+    data class HerbFetch(val herbs: List<Herb>, val maxUpdatedAtMs: Long)
+
     suspend fun fetchHerbsPaged(
         fromServer: Boolean = false,
         pageSize: Int = 40,
         onProgress: (loaded: Int, total: Int) -> Unit = { _, _ -> }
-    ): List<Herb> {
+    ): List<Herb> = fetchAllHerbsStamped(fromServer, pageSize, onProgress).herbs
+
+    suspend fun fetchAllHerbsStamped(
+        fromServer: Boolean = false,
+        pageSize: Int = 40,
+        onProgress: (loaded: Int, total: Int) -> Unit = { _, _ -> }
+    ): HerbFetch {
         val source = if (fromServer) Source.SERVER else Source.DEFAULT
-        val total = runCatching {
-            db.collection("herbs").count().get(AggregateSource.SERVER).await().count.toInt()
-        }.getOrDefault(0)
+        val total = fetchHerbCountFromServer() ?: 0
         val result = ArrayList<Herb>()
+        var maxStamp = 0L
         var last: DocumentSnapshot? = null
         while (true) {
             var query = db.collection("herbs").orderBy(FieldPath.documentId()).limit(pageSize.toLong())
@@ -118,16 +129,83 @@ class HerbRepository(
             if (cursor != null) query = query.startAfter(cursor)
             val snapshot = query.get(source).await()
             if (snapshot.isEmpty) break
-            result += withContext(Dispatchers.Default) { snapshot.toObjects(Herb::class.java) }
+            val stamped = withContext(Dispatchers.Default) { stampedHerbs(snapshot.documents) }
+            stamped.forEach { s -> s.updatedAtMs?.let { if (it > maxStamp) maxStamp = it } }
+            result += stamped.map { it.herb }
             last = snapshot.documents.last()
             onProgress(result.size, total)
             if (snapshot.size() < pageSize) break
         }
-        return result
+        return HerbFetch(result, maxStamp)
     }
+
+    data class StampedHerb(val herb: Herb, val updatedAtMs: Long?)
+
+    private fun stampedHerbs(docs: List<DocumentSnapshot>): List<StampedHerb> =
+        docs.mapNotNull { d ->
+            val herb = d.toObject(Herb::class.java) ?: return@mapNotNull null
+            StampedHerb(herb, d.getTimestamp("updated_at")?.toDate()?.time)
+        }
+
+    /**
+     * Herbs whose `updated_at` is >= [sinceMs], read from the server page by page (single-field index only).
+     * Herbs without `updated_at` are never returned by this query - callers rely on [fetchHerbCountFromServer]
+     * to detect those (see [CatalogSyncPlanner]).
+     */
+    suspend fun fetchHerbsChangedSince(sinceMs: Long, pageSize: Int = 100): List<StampedHerb> {
+        val since = Timestamp(Date(sinceMs))
+        val out = ArrayList<StampedHerb>()
+        var last: DocumentSnapshot? = null
+        while (true) {
+            var query = db.collection("herbs")
+                .whereGreaterThanOrEqualTo("updated_at", since)
+                .orderBy("updated_at")
+                .limit(pageSize.toLong())
+            val cursor = last
+            if (cursor != null) query = query.startAfter(cursor)
+            val snapshot = query.get(Source.SERVER).await()
+            if (snapshot.isEmpty) break
+            out += withContext(Dispatchers.Default) { stampedHerbs(snapshot.documents) }
+            last = snapshot.documents.last()
+            if (snapshot.size() < pageSize) break
+        }
+        return out
+    }
+
+    /** Server-side count (an aggregate query: billed as a handful of index reads, no documents downloaded). */
+    suspend fun fetchHerbCountFromServer(): Int? = runCatching {
+        db.collection("herbs").count().get(AggregateSource.SERVER).await().count.toInt()
+    }.getOrNull()
 
     suspend fun fetchCatalogVersion(): Long? =
         db.collection("meta").document("catalog").get(Source.SERVER).await().getLong("version")
+
+    /** One-shot read of `meta/catalog` straight from the server; null when unreachable or the doc is missing. */
+    suspend fun fetchCatalogMeta(): CatalogSyncPlanner.RemoteMeta? = runCatching {
+        metaOf(db.collection("meta").document("catalog").get(Source.SERVER).await())
+    }.getOrNull()
+
+    private fun metaOf(doc: DocumentSnapshot): CatalogSyncPlanner.RemoteMeta? {
+        if (!doc.exists()) return null
+        return CatalogSyncPlanner.RemoteMeta(doc.getLong("version"), doc.getTimestamp("updated_at")?.toDate()?.time)
+    }
+
+    /**
+     * Lightweight listener on `meta/catalog` (one tiny document). Snapshots served from the local cache are
+     * ignored so that only a value confirmed by the server can trigger a download.
+     */
+    fun observeCatalogMeta(): Flow<CatalogSyncPlanner.RemoteMeta> = callbackFlow {
+        val registration = db.collection("meta").document("catalog")
+            .addSnapshotListener(Dispatchers.Default.asExecutor(), MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                if (snapshot == null || snapshot.metadata.isFromCache) return@addSnapshotListener
+                metaOf(snapshot)?.let { trySend(it) }
+            }
+        awaitClose { registration.remove() }
+    }.retryWithBackoff("HerbRepository.meta")
 
     suspend fun ensureVersionDoc() {
         val ref = db.collection("meta").document("catalog")
@@ -151,21 +229,48 @@ class HerbRepository(
         }
     }
 
-    suspend fun setImageUrl(collection: String, id: String, url: String) {
-        db.collection(collection).document(id)
-            .update(hashMapOf<String, Any>("image_url" to url, "updated_at" to FieldValue.serverTimestamp()))
-            .await()
+    /**
+     * Compare-and-set of `image_url` in one transaction: the write happens only if the stored value is still
+     * [expectedOld], so a concurrent admin edit is never overwritten by the image migration.
+     */
+    suspend fun replaceImageUrlIfUnchanged(
+        collection: String,
+        id: String,
+        expectedOld: String,
+        newUrl: String
+    ): com.salman.herbalencyclopedia.data.image.ReplaceOutcome {
+        require(collection == "herbs" || collection == "blends") { "unsupported collection $collection" }
+        val ref = db.collection(collection).document(id)
+        return db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            when {
+                !snap.exists() -> com.salman.herbalencyclopedia.data.image.ReplaceOutcome.MISSING
+                snap.getString("image_url") != expectedOld -> com.salman.herbalencyclopedia.data.image.ReplaceOutcome.CHANGED
+                else -> {
+                    tx.update(ref, hashMapOf<String, Any>("image_url" to newUrl, "updated_at" to FieldValue.serverTimestamp()))
+                    com.salman.herbalencyclopedia.data.image.ReplaceOutcome.REPLACED
+                }
+            }
+        }.await()
     }
 
     suspend fun bumpCatalogVersion() = bumpVersion()
 
-    private suspend fun deleteCollection(name: String) {
-        val docs = db.collection(name).get(Source.SERVER).await().documents
-        docs.chunked(450).forEach { chunk ->
-            val batch = db.batch()
-            chunk.forEach { batch.delete(it.reference) }
-            batch.commit().await()
+    /**
+     * Deletes the named collections page by page (<= 500 per batch, nothing loaded wholesale). The catalog version is
+     * bumped whenever *anything* was deleted - even if a later page failed - so other devices resync; a failure is then
+     * rethrown as [PartialDeleteException] so the caller never reports success for a half-finished delete.
+     */
+    private suspend fun deleteCollectionsAndBump(vararg names: String) {
+        var total = 0
+        var failure: Throwable? = null
+        for (name in names) {
+            val r = FirestoreBulkDelete.deleteCollection(db, db.collection(name))
+            total += r.deleted
+            if (r.error != null) { failure = r.error; break }
         }
+        if (total > 0 || failure == null) bumpVersion()
+        failure?.let { throw PartialDeleteException(total, it) }
     }
 
     // ---------------------------------------------------------------------
@@ -196,7 +301,11 @@ class HerbRepository(
             "usage" to herb.usage.trim().ifBlank { "—" },
             "notes" to herb.notes.trim().ifBlank { "—" },
             "image_url" to herb.imageUrl,
-            "created_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            "scientific_name" to herb.scientificName.trim().take(300),
+            "seasons" to com.salman.herbalencyclopedia.data.model.HerbSeasons.normalize(herb.seasons),
+            "created_at" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+            // Delta sync (CatalogSyncPlanner) finds new herbs through updated_at, so it is set on create too.
+            "updated_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         )
         db.collection("herbs").add(data).await()
         bumpVersion()
@@ -212,6 +321,8 @@ class HerbRepository(
             "usage" to herb.usage.trim().ifBlank { "—" },
             "notes" to herb.notes.trim().ifBlank { "—" },
             "image_url" to herb.imageUrl,
+            "scientific_name" to herb.scientificName.trim().take(300),
+            "seasons" to com.salman.herbalencyclopedia.data.model.HerbSeasons.normalize(herb.seasons),
             "updated_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         )
         db.collection("herbs").document(herb.id).update(data).await()
@@ -236,7 +347,8 @@ class HerbRepository(
             "warnings" to blend.warnings.trim().ifBlank { "—" },
             "notes" to blend.notes.trim().ifBlank { "—" },
             "image_url" to blend.imageUrl,
-            "created_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            "created_at" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+            "updated_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
         )
         db.collection("blends").add(data).await()
         bumpVersion()
@@ -266,14 +378,20 @@ class HerbRepository(
         db.collection("categories").add(
             hashMapOf(
                 "name" to name.trim(),
-                "created_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                "created_at" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "updated_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
             )
         ).await()
         bumpVersion()
     }
 
     suspend fun updateCategory(id: String, name: String) {
-        db.collection("categories").document(id).update("name", name.trim()).await()
+        db.collection("categories").document(id).update(
+            hashMapOf<String, Any>(
+                "name" to name.trim(),
+                "updated_at" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+            )
+        ).await()
         bumpVersion()
     }
 
@@ -282,17 +400,9 @@ class HerbRepository(
         bumpVersion()
     }
 
-    suspend fun deleteAllHerbs() {
-        deleteCollection("herbs")
-        bumpVersion()
-    }
+    suspend fun deleteAllHerbs() = deleteCollectionsAndBump("herbs")
 
-    suspend fun deleteAllData() {
-        deleteCollection("herbs")
-        deleteCollection("categories")
-        deleteCollection("blends")
-        bumpVersion()
-    }
+    suspend fun deleteAllData() = deleteCollectionsAndBump("herbs", "categories", "blends")
 
     /** Forces a real round-trip to the server (bypassing the local cache) to verify connectivity. */
     suspend fun testConnection(): Boolean {
@@ -320,7 +430,8 @@ class HerbRepository(
             if (id.isNotBlank()) {
                 val data = hashMapOf<String, Any?>(
                     "name" to o.optString("name"),
-                    "icon" to o.optString("icon").ifBlank { null }
+                    "icon" to o.optString("icon").ifBlank { null },
+                    "updated_at" to FieldValue.serverTimestamp()
                 )
                 operations += db.collection("categories").document(id) to data
             }
@@ -338,8 +449,19 @@ class HerbRepository(
                     "harms" to o.optString("harms"),
                     "usage" to o.optString("usage"),
                     "notes" to o.optString("notes"),
-                    "image_url" to o.optString("imageUrl").ifBlank { null }
+                    "image_url" to o.optString("imageUrl").ifBlank { null },
+                    "updated_at" to FieldValue.serverTimestamp()
                 )
+                // Backups made before this field existed have no key: leave the stored value untouched (merge).
+                val sci = when {
+                    o.has("scientificName") -> o.optString("scientificName")
+                    o.has("scientific_name") -> o.optString("scientific_name")
+                    else -> null
+                }
+                if (sci != null) data["scientific_name"] = sci.trim().take(300)
+                o.optJSONArray("seasons")?.let { arr ->
+                    data["seasons"] = com.salman.herbalencyclopedia.data.model.HerbSeasons.normalize((0 until arr.length()).map { arr.optString(it) })
+                }
                 operations += db.collection("herbs").document(id) to data
             }
         }
@@ -358,7 +480,8 @@ class HerbRepository(
                     "usage" to o.optString("usage"),
                     "warnings" to o.optString("warnings"),
                     "notes" to o.optString("notes"),
-                    "image_url" to o.optString("imageUrl").ifBlank { null }
+                    "image_url" to o.optString("imageUrl").ifBlank { null },
+                    "updated_at" to FieldValue.serverTimestamp()
                 )
                 operations += db.collection("blends").document(id) to data
             }
@@ -414,6 +537,9 @@ class HerbRepository(
         }
 
         fun describeError(e: Throwable): String {
+            if (e is PartialDeleteException) {
+                return "توقّف الحذف قبل اكتماله: حُذف ${e.deleted} مستنداً فقط. أعد المحاولة لإكمال الحذف."
+            }
             val code = (e as? FirebaseFirestoreException)?.code
             return when (code) {
                 FirebaseFirestoreException.Code.UNAVAILABLE ->

@@ -2,9 +2,39 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // The Android app stores herb images in Firestore as data URIs and does not
-    // need Firebase Storage. Keep the bucket closed unless a future feature
-    // adds an explicit, reviewed storage rule.
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == 'OWssFNrZDaZfeSlrLF8ReS8O6LM2';
+    }
+
+    // < 1.5 MiB, and only WebP / JPEG / PNG.
+    function isAllowedImage() {
+      return request.resource != null
+        && request.resource.size < 1572864
+        && request.resource.contentType != null
+        && request.resource.contentType.matches('image/(webp|jpeg|png)');
+    }
+
+    function isSafeFileName(name) {
+      return name.matches('[A-Za-z0-9._-]{1,128}');
+    }
+
+    // Herb and blend pictures: world-readable (the app shows them without signing in),
+    // writable only by the administrator, only below these two prefixes.
+    match /herb_images/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isSafeFileName(fileName) && isAllowedImage();
+      allow delete: if isAdmin();
+    }
+
+    match /blend_images/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isSafeFileName(fileName) && isAllowedImage();
+      allow delete: if isAdmin();
+    }
+
+    // Everything else stays closed.
     match /{allPaths=**} {
       allow read, write: if false;
     }

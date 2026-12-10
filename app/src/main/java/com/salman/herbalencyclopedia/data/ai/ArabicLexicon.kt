@@ -96,36 +96,90 @@ internal object ArabicLexicon {
     // ويفصل أصوات الحالات المتعلَّمة سابقاً عن الجديدة ويكسر التصويت السلبي.
     // ═══════════════════════════════════════════════════════════════════
 
-    private val DIACRITICS_RE = Regex("[\\u064B-\\u0652\\u0640]")
+    /** Combining marks (all Arabic harakat/Quranic signs are Mn), tatweel, and invisible format chars (ZWNJ/ZWJ/bidi marks/soft hyphen). */
+    private val STRIP_RE = Regex("[\\p{Mn}\\p{Cf}\\u0640]")
     private val NON_WORD_RE = Regex("[^\\p{L}\\p{N}\\s]")
     private val PAREN_RE = Regex("[\\(\\[][^)\\]]*[\\)\\]]")
     private val SPACES_RE = Regex("\\s+")
 
+    /** Upper bound for any user query handled by the search engines (characters). */
+    const val MAX_QUERY_CHARS = 600
+
+    /**
+     * Bounds a user query: never splits a surrogate pair, prefers cutting on a word boundary.
+     * Every search entry point must call this so a pathological paste cannot stall the engines.
+     */
+    fun clampQuery(text: String, max: Int = MAX_QUERY_CHARS): String {
+        if (text.length <= max) return text
+        var end = max
+        if (end > 0 && Character.isHighSurrogate(text[end - 1])) end--
+        val cut = text.substring(0, end)
+        val lastSpace = cut.lastIndexOf(' ')
+        return (if (lastSpace > end / 2) cut.substring(0, lastSpace) else cut).trimEnd()
+    }
+
+    private fun needsCompatNormalization(text: String): Boolean {
+        for (ch in text) {
+            if ((ch in '\uFB50'..'\uFDFF') || (ch in '\uFE70'..'\uFEFF') || (ch in '\uFF00'..'\uFFEF')) return true
+        }
+        return false
+    }
+
     /**
      * تطبيع عربي موحَّد (يستخدمه سيمو والبحث المباشر معاً كي يتطابقا دوماً):
-     * إزالة التشكيل والتطويل، توحيد الألف/الياء/التاء المربوطة/الكاف الفارسية،
-     * تحويل الأرقام العربية-الهندية إلى لاتينية (كي يلتقط \d أعمار مثل "٣ سنوات")،
-     * إزالة الرموز، ثم تصغير الحروف اللاتينية. Regex مُصرَّح عنها مرة واحدة هنا
-     * بدل إنشائها من جديد في كل استدعاء (كانت تُنشأ عشرات آلاف المرات في البحث).
+     * NFKC لأشكال العرض العربية (ﻻ، ﺑ...) والأحرف عريضة العرض، إزالة كل علامات
+     * التشكيل/الوقف القرآنية والتطويل والأحرف الشكلية غير المرئية (ZWNJ/ZWJ/علامات
+     * الاتجاه) *بحذفها لا باستبدالها بمسافة* كي لا تنكسر الكلمة، توحيد الألف
+     * (أ إ آ ٱ → ا)/الياء/التاء المربوطة/الهاء الفارسية/الكاف الفارسية، تحويل
+     * الأرقام العربية-الهندية والفارسية إلى لاتينية، استبدال الرموز بمسافة، دمج
+     * المسافات المتتالية، ثم تصغير الحروف اللاتينية.
+     *
+     * عمداً لا تُوحَّد هنا همزة الواو/الياء (ؤ ئ) ولا الهمزة المنفردة: [HerbAssistant.learningKey]
+     * (معرّف مستندات التعلّم المشترك في Firestore) يمرّ بهذا التطبيع، و"فوائد" تحوي "ئ"،
+     * فتوحيدها كان سيغيّر معرّف تقريباً كل سؤال متعلَّم ويفصل أصواته. هذا التوحيد يحدث بدلاً
+     * من ذلك في [formsOf] (إضافة فقط، يُستخدم للمطابقة لا للمعرّفات).
+     * بالنسبة للنص العادي (بلا أشكال عرض ولا أحرف غير مرئية ولا ألف وصل) المخرج مطابق تماماً
+     * لما كان قبل هذا التعديل، فتبقى المعرّفات القديمة كما هي.
      */
     fun normalizeText(text: String): String {
         if (text.isEmpty()) return text
-        val noMarks = DIACRITICS_RE.replace(text, "")
-        val sb = StringBuilder(noMarks.length)
-        for (ch in noMarks) {
+        val compat = if (needsCompatNormalization(text))
+            java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC) else text
+        val clean = STRIP_RE.replace(compat, "")
+        val sb = StringBuilder(clean.length)
+        for (ch in clean) {
             sb.append(
                 when (ch) {
-                    'أ', 'إ', 'آ' -> 'ا'
-                    'ى', 'ی' -> 'ي'
-                    'ة' -> 'ه'
-                    'ک' -> 'ك'
-                    in '٠'..'٩' -> '0' + (ch - '٠')
-                    in '۰'..'۹' -> '0' + (ch - '۰')
+                    '\u0623', '\u0625', '\u0622', '\u0671' -> '\u0627'
+                    '\u0649', '\u06CC' -> '\u064A'
+                    '\u0629' -> '\u0647'
+                    '\u06BE', '\u06C1' -> '\u0647'
+                    '\u06A9' -> '\u0643'
+                    in '\u0660'..'\u0669' -> '0' + (ch - '\u0660')
+                    in '\u06F0'..'\u06F9' -> '0' + (ch - '\u06F0')
                     else -> ch
                 }
             )
         }
-        return NON_WORD_RE.replace(sb.toString(), " ").trim().lowercase()
+        val spaced = NON_WORD_RE.replace(sb.toString(), " ")
+        return SPACES_RE.replace(spaced, " ").trim().lowercase()
+    }
+
+    /** Folds hamza carriers for *matching only* (ؤ→و، ئ→ي، ء removed). See [normalizeText] for why this is not in normalizeText. */
+    fun foldHamzaCarriers(s: String): String {
+        var hit = false
+        for (ch in s) if (ch == '\u0624' || ch == '\u0626' || ch == '\u0621') { hit = true; break }
+        if (!hit) return s
+        val sb = StringBuilder(s.length)
+        for (ch in s) {
+            when (ch) {
+                '\u0624' -> sb.append('\u0648')
+                '\u0626' -> sb.append('\u064A')
+                '\u0621' -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     /** الاسم العربي الفعلي لعشبة: يحذف ما بين الأقواس والكلمات اللاتينية (الاسم العلمي/الإنجليزي). */
@@ -152,20 +206,22 @@ internal object ArabicLexicon {
      * الخاصة به (كلا الملفين يعتمدان فعلياً على [normalizeText] أعلاه).
      */
     val herbAliasGroups: List<List<String>> = listOf(
-        listOf("حبة البركة", "الحبة السوداء", "حبة سوداء", "الشونيز", "nigella", "black seed"),
-        listOf("يانسون", "ينسون", "أنيسون", "انيسون", "anise", "aniseed"),
-        listOf("قرفة", "دارسين", "cinnamon"),
+        listOf("حبة البركة", "الحبة السوداء", "حبة سوداء", "الشونيز", "nigella", "black seed", "habbat al baraka", "habet el baraka"),
+        listOf("يانسون", "ينسون", "أنيسون", "انيسون", "anise", "aniseed", "yansoon", "yanisoon"),
+        listOf("قرفة", "دارسين", "cinnamon", "qirfa", "kirfe"),
         listOf("كركديه", "كركدية", "ورد النيل", "hibiscus"),
-        listOf("بابونج", "بابونك", "كاموميل", "chamomile", "camomile", "matricaria"),
-        listOf("نعناع", "نعنع", "mint", "peppermint"),
-        listOf("زنجبيل", "جنزبيل", "ginger", "zingiber"),
+        listOf("بابونج", "بابونك", "كاموميل", "chamomile", "camomile", "matricaria", "babunaj", "babounej"),
+        listOf("نعناع", "نعنع", "mint", "peppermint", "naana", "nana"),
+        listOf("زنجبيل", "جنزبيل", "ginger", "zingiber", "zanjabil"),
         listOf("كمون", "cumin"),
         listOf("كزبرة", "كسبرة", "coriander"),
-        listOf("حلبة", "fenugreek"),
+        listOf("حلبة", "fenugreek", "helba"),
         listOf("شمر", "شومر", "fennel"),
-        listOf("مريمية", "ميرمية", "مرمرية", "salvia", "sage"),
-        listOf("زعتر", "صعتر", "thyme", "thymus"),
-        listOf("إكليل الجبل", "اكليل الجبل", "روزماري", "rosemary"),
+        listOf("مريمية", "ميرمية", "مرمرية", "salvia", "sage", "maramiya", "meramiyeh"),
+        listOf("زعتر", "صعتر", "thyme", "thymus", "zaatar", "zatar"),
+        // oregano is a different plant from thyme: keep it in its own group so "thyme vs oregano" resolves to two herbs.
+        listOf("أوريجانو", "اوريغانو", "اوريجانو", "oregano", "origanum"),
+        listOf("إكليل الجبل", "اكليل الجبل", "روزماري", "rosemary", "iklil al jabal", "iklil aljabal", "eklil el jabal"),
         listOf("خزامى", "لافندر", "lavender"),
         listOf("قرنفل", "clove"),
         listOf("هيل", "حبهان", "cardamom"),
@@ -205,6 +261,8 @@ internal object ArabicLexicon {
         "كم", "كن", "نا", "ني", "ه", "ي"
     )
 
+    private const val MAX_TOKEN_CHARS = 64
+
     private val formsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
 
     /**
@@ -217,6 +275,7 @@ internal object ArabicLexicon {
      */
     fun formsOf(token: String): Set<String> {
         if (token.length < 3) return setOf(token)
+        if (token.length > MAX_TOKEN_CHARS) return setOf(token)
         formsCache[token]?.let { return it }
         val afterPrefix = LinkedHashSet<String>()
         afterPrefix += token
@@ -229,6 +288,12 @@ internal object ArabicLexicon {
                 if (base.endsWith(s) && base.length - s.length >= 3) out += base.substring(0, base.length - s.length)
             }
         }
+        val folded = ArrayList<String>(0)
+        for (f in out) {
+            val g = foldHamzaCarriers(f)
+            if (g !== f && g.length >= 2 && g !in out) folded += g
+        }
+        out.addAll(folded)
         val result: Set<String> = out
         if (formsCache.size > 60_000) formsCache.clear()
         formsCache[token] = result

@@ -61,7 +61,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.salman.herbalencyclopedia.ui.util.tr
-import com.salman.herbalencyclopedia.ui.util.trData
 import com.salman.herbalencyclopedia.data.ai.HerbAssistant
 import com.salman.herbalencyclopedia.data.ai.SemoPipeline
 import com.salman.herbalencyclopedia.data.ai.SemoReplyPolicy
@@ -96,7 +95,25 @@ private val thinkingPhrasePool = listOf(
     "طيب، سأبحث بعمق في الموسوعة قبل أن أجيبك 🔎"
 )
 
-private data class ChatMessage(
+/** Conversation holder owned by the ViewModel. History is capped; it is not persisted across process death. */
+class SemoConversation {
+    private var stored by androidx.compose.runtime.mutableStateOf(listOf<ChatMessage>())
+
+    var messages: List<ChatMessage>
+        get() = stored
+        set(value) { stored = if (value.size > MAX_MESSAGES) value.takeLast(MAX_MESSAGES) else value }
+
+    var focusHerbs: List<Herb> by androidx.compose.runtime.mutableStateOf(emptyList())
+
+    fun clear() {
+        stored = emptyList()
+        focusHerbs = emptyList()
+    }
+
+    private companion object { const val MAX_MESSAGES = 100 }
+}
+
+data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val sourceQuestion: String = "",
@@ -116,6 +133,7 @@ private data class ChatMessage(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SemoAssistantScreen(
+    conversation: SemoConversation = remember { SemoConversation() },
     herbs: List<Herb>,
     onBack: () -> Unit,
 
@@ -130,7 +148,8 @@ fun SemoAssistantScreen(
     onUnanswered: (String) -> Unit = {},
     onOpenHerb: (String) -> Unit = {}
 ) {
-    val allHerbs = remember(herbs, webHerbs) { herbs + webHerbs.mapNotNull { it.toHerb() } }
+    // Presentation-layer guard: unapproved web herbs can never reach Semo, even if a caller passes them.
+    val allHerbs = remember(herbs, webHerbs) { herbs + webHerbs.filter { it.approved }.mapNotNull { it.toHerb() } }
     var attachedIds by remember { mutableStateOf<List<String>>(emptyList()) }
     val attached = attachedIds.mapNotNull { id -> herbs.firstOrNull { it.id == id } }
     var showAttachPicker by remember { mutableStateOf(false) }
@@ -140,12 +159,21 @@ fun SemoAssistantScreen(
     val scope = rememberCoroutineScope()
     val smoothAllowed = rememberSmoothMotionAllowed()
 
-    var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
+    // Conversation state lives in the ViewModel-owned holder so it survives navigation to a herb and back.
+    var messages by conversation::messages
     var isThinking by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
-    var focusHerbs by remember { mutableStateOf<List<Herb>>(emptyList()) }
+    var focusHerbs by conversation::focusHerbs
+
+    LaunchedEffect(Unit) {
+        // A response that was in flight when the screen left composition can never complete: clean it up.
+        if (messages.any { it.isPlaceholder || it.streaming }) {
+            messages = messages.filterNot { it.isPlaceholder }
+                .map { if (it.streaming) it.copy(streaming = false, streamed = true) else it }
+        }
+    }
 
     fun sendMessage(raw: String) {
         val question = raw.trim()
@@ -161,8 +189,6 @@ fun SemoAssistantScreen(
             )
         }
         scope.launch(failureHandler) {
-            delay((400L..750L).random())
-
             val showThinkingBubble = withContext(Dispatchers.Default) {
                 HerbAssistant.needsThinking(question)
             }
@@ -583,7 +609,13 @@ private fun ChatBubble(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
-    val display = if (message.isUser) message.text else trData(message.text)
+    val translatedMsg = if (message.isUser) null else com.salman.herbalencyclopedia.ui.util.trDataDetailed(message.text)
+    var showOriginalText by remember(message.id) { mutableStateOf(false) }
+    val display = when {
+        translatedMsg == null -> message.text
+        showOriginalText -> translatedMsg.original
+        else -> translatedMsg.text
+    }
     val canReveal = !message.isUser && !message.isPlaceholder && !message.streaming && !message.streamed
     val shown = rememberRevealedLength(message.id, display.length, canReveal)
     val visibleText = if (shown >= display.length) display else display.take(shown)
@@ -660,6 +692,18 @@ private fun ChatBubble(
                         )
                     }
                 }
+            }
+        }
+        if (translatedMsg != null && translatedMsg.isMachine && !message.isPlaceholder && !message.streaming) {
+            androidx.compose.material3.TextButton(
+                onClick = { showOriginalText = !showOriginalText },
+                modifier = Modifier.padding(start = 30.dp)
+            ) {
+                Text(
+                    if (showOriginalText) "Original Arabic · tap for translation"
+                    else "Machine translation, not medically reviewed · tap for original",
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
         if (!message.isUser && !message.isPlaceholder && !message.streaming) {

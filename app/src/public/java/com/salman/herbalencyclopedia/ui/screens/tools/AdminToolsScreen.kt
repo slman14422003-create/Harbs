@@ -81,6 +81,7 @@ fun SemoSelfLearningScreen(
     onPromoteToTrained: (TrainedExample) -> Unit,
     onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit = {},
     onDeleteLearnedForever: (String, String, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
+    onModerateLearned: (String, Boolean, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
     onWipeLearned: ((Boolean) -> Unit) -> Unit = {},
     onWipeTrained: ((Boolean) -> Unit) -> Unit = {},
     onWipeWebKnowledge: ((Boolean) -> Unit) -> Unit = {},

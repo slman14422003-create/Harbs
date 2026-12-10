@@ -610,8 +610,9 @@ private fun DeviceGrowthCard(
 @Composable
 private fun BuildInfoCard() {
     val buildDate = remember {
-        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
-            .format(java.util.Date(com.salman.herbalencyclopedia.BuildConfig.BUILD_TIME_MILLIS))
+        val t = com.salman.herbalencyclopedia.BuildConfig.BUILD_TIME_MILLIS
+        if (t <= 0L) "local build" else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date(t))
     }
     AdminCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -993,6 +994,7 @@ fun SemoSelfLearningScreen(
     onPromoteToTrained: (TrainedExample) -> Unit,
     onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit = {},
     onDeleteLearnedForever: (String, String, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
+    onModerateLearned: (String, Boolean, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
     onWipeLearned: ((Boolean) -> Unit) -> Unit = {},
     onWipeTrained: ((Boolean) -> Unit) -> Unit = {},
     onWipeWebKnowledge: ((Boolean) -> Unit) -> Unit = {},
@@ -1018,6 +1020,7 @@ fun SemoSelfLearningScreen(
                 SemoRadicalWipeCard(
                     onLoadRemoteLearned = onLoadRemoteLearned,
                     onDeleteLearnedForever = onDeleteLearnedForever,
+                    onModerateLearned = onModerateLearned,
                     onWipeLearned = onWipeLearned,
                     onWipeTrained = onWipeTrained,
                     onWipeWebKnowledge = onWipeWebKnowledge,
@@ -1032,6 +1035,7 @@ fun SemoSelfLearningScreen(
 private fun SemoRadicalWipeCard(
     onLoadRemoteLearned: ((List<com.salman.herbalencyclopedia.data.repository.RemoteLearned>) -> Unit) -> Unit,
     onDeleteLearnedForever: (String, String, (Boolean) -> Unit) -> Unit,
+    onModerateLearned: (String, Boolean, (Boolean) -> Unit) -> Unit,
     onWipeLearned: ((Boolean) -> Unit) -> Unit,
     onWipeTrained: ((Boolean) -> Unit) -> Unit,
     onWipeWebKnowledge: ((Boolean) -> Unit) -> Unit,
@@ -1046,6 +1050,9 @@ private fun SemoRadicalWipeCard(
     val deletedAllText = tr("تم الحذف نهائياً.")
     val deletedOneText = tr("تم حذف الحالة نهائياً.")
     val deleteFailedText = tr("فشل الحذف: تأكد من الإنترنت ومن تسجيل دخول المطوّر.")
+    val approvedText = tr("\u062a\u0645 \u0627\u0644\u0627\u0639\u062a\u0645\u0627\u062f")
+    val rejectedText = tr("\u062a\u0645 \u0627\u0644\u0631\u0641\u0636")
+    val moderationFailedText = tr("\u0641\u0644 \u0627\u0644\u0627\u062c\u0631\u0627\u0621. \u062a\u0627\u0643\u062f \u0645\u0646 \u0627\u0644\u0627\u0646\u062a\u0631\u0646\u062a \u0648\u0645\u0646 \u062f\u062e\u0648\u0644 \u0627\u0644\u0645\u062a\u0648\u0631.")
     val labelLearned = tr("كل الحالات المتعلَّمة")
     val labelTrained = tr("كل الحالات المدرَّبة يدوياً")
     val labelWeb = tr("كل ما تعلّمه سيمو من الإنترنت (أعشاب، أسماء بديلة، أسئلة بلا جواب)")
@@ -1113,7 +1120,23 @@ private fun SemoRadicalWipeCard(
                         Column(Modifier.padding(10.dp)) {
                             Text(tr("س: ${r.pattern}"), style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                             Text(tr("ج: ${r.response}"), style = MaterialTheme.typography.bodySmall, maxLines = 4)
-                            Text("👍${r.upvotes}  👎${r.downvotes}  👤${r.voters}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("👍${r.upvotes}  👎${r.downvotes}  👤${r.voters}  [${r.status}]", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (r.status != "approved") {
+                                TextButton(onClick = {
+                                    onModerateLearned(r.id, true) { ok ->
+                                        status = if (ok) approvedText else moderationFailedText
+                                        if (ok) load()
+                                    }
+                                }) { Text(tr("\u0627\u0639\u062a\u0645\u0627\u062f")) }
+                            }
+                            if (r.status != "rejected") {
+                                TextButton(onClick = {
+                                    onModerateLearned(r.id, false) { ok ->
+                                        status = if (ok) rejectedText else moderationFailedText
+                                        if (ok) load()
+                                    }
+                                }) { Text(tr("\u0631\u0641\u0636"), color = MaterialTheme.colorScheme.error) }
+                            }
                             TextButton(onClick = {
                                 status = deletingText
                                 onDeleteLearnedForever(r.id, r.pattern) { ok ->
