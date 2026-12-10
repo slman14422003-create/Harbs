@@ -57,6 +57,7 @@ fun BlendDetailScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BlendDetailBody(
     blend: Blend,
